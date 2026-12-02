@@ -12,13 +12,18 @@
 <section id="screen-join" class="screen active">
   <div class="join-box">
     <h1 class="logo">FLUCHT<span>FIEBER</span></h1>
-    <p class="tag">Wackeliges Wettrennen mit Waffen · bis zu 6 Fahrer · LAN &amp; zu zweit an einer Tastatur</p>
+    <p class="tag">Wackeliges Wettrennen mit Waffen · bis zu 8 Fahrer · LAN &amp; bis zu dritt an einer Tastatur</p>
     <label for="name1">Spieler 1 <small>(Tasten <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd>)</small></label>
     <input id="name1" maxlength="16" autocomplete="off" placeholder="Dein Name">
-    <label class="check"><input id="two" type="checkbox"> Zweiter Spieler an dieser Tastatur</label>
+    <div class="row seg-row"><span>Spieler an dieser Tastatur</span>
+      <select id="local-count"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></div>
     <div id="p2-row" class="hidden">
       <label for="name2">Spieler 2 <small>(Tasten <kbd>I</kbd> <kbd>O</kbd> <kbd>P</kbd>)</small></label>
       <input id="name2" maxlength="16" autocomplete="off" placeholder="Name von Spieler 2">
+    </div>
+    <div id="p3-row" class="hidden">
+      <label for="name3">Spieler 3 <small>(Pfeiltasten <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd>)</small></label>
+      <input id="name3" maxlength="16" autocomplete="off" placeholder="Name von Spieler 3">
     </div>
     <button id="join-btn" class="btn btn-main">Los geht's</button>
     <p id="join-msg" class="msg"></p>
@@ -51,17 +56,19 @@
     </section>
     <section class="panel">
       <h2>So geht's</h2>
-      <p class="hint">Du kannst nicht laufen – nur <b>hüpfen</b>! Taste halten = weiter springen. Wer zuerst beim
+      <p class="hint">Du kannst nicht laufen – nur <b>hüpfen</b>! Taste <b>halten</b> = Figur kippt in diese Richtung, <b>loslassen</b> = Sprung dorthin, wohin sie zeigt. Kurz tippen = hoch, länger halten = flach und weit. Wer getroffen wird, ist raus und startet am letzten Checkpoint neu. Wer zuerst beim
         <b>Fluchtfahrzeug</b> ist, gewinnt die Runde.</p>
       <table class="keys">
-        <tr><th></th><th>Spieler 1</th><th>Spieler 2</th></tr>
-        <tr><td>Sprung links</td><td><kbd>W</kbd> / <kbd>A</kbd></td><td><kbd>I</kbd> / <kbd>←</kbd></td></tr>
-        <tr><td>Sprung rechts</td><td><kbd>E</kbd> / <kbd>D</kbd></td><td><kbd>O</kbd> / <kbd>→</kbd></td></tr>
-        <tr><td>Waffe / Power-up</td><td><kbd>R</kbd> / <kbd>Leer</kbd></td><td><kbd>P</kbd> / <kbd>↑</kbd></td></tr>
+        <tr><th></th><th>Spieler 1</th><th>Spieler 2</th><th>Spieler 3</th></tr>
+        <tr><td>Sprung links</td><td><kbd>W</kbd></td><td><kbd>I</kbd></td><td><kbd>←</kbd></td></tr>
+        <tr><td>Sprung rechts</td><td><kbd>E</kbd></td><td><kbd>O</kbd></td><td><kbd>→</kbd></td></tr>
+        <tr><td>Waffe</td><td><kbd>R</kbd></td><td><kbd>P</kbd></td><td><kbd>↑</kbd></td></tr>
       </table>
-      <p class="hint">Allein am PC gehen auch die Pfeiltasten. 🎮 Controller: <b>LB/LT</b> links, <b>RB/RT</b> rechts, <b>A</b> Waffe.</p>
+      <p class="hint">Allein am PC gehen auch A/D/Leertaste und die Pfeiltasten, zu zweit hat Spieler 2 zusätzlich die Pfeiltasten.
+        Spieler 3 kann auch den Ziffernblock nehmen (<kbd>4</kbd> <kbd>6</kbd> <kbd>8</kbd>).
+        🎮 Controller: <b>LB/LT</b> links, <b>RB/RT</b> rechts, <b>A</b> Waffe.</p>
       <p class="hint">Geschossen wird in die Richtung, in die deine Figur <b>gerade kippt</b> – Chaos ist Absicht.
-        Kisten enthalten Pistole, Schrotflinte, Scharfschützengewehr, Raketenwerfer, Minigun, Bombe, Schild oder Raketenstiefel.
+        In den Kisten stecken 10 Waffen (von Pistole bis Laserkanone) und 4 Power-ups.
         Rückstoß kannst du auch zum Fliegen nutzen!</p>
     </section>
   </main>
@@ -80,7 +87,7 @@
     <div class="results-box">
       <h2 id="res-title">Sieg!</h2>
       <p id="res-sub" class="sub"></p>
-      <table class="res-table"><thead><tr><th>#</th><th>Fahrer</th><th>Rundensiege</th></tr></thead><tbody id="res-rows"></tbody></table>
+      <table class="res-table"><thead><tr><th>#</th><th>Fahrer</th><th>Rundensiege</th><th>💀</th></tr></thead><tbody id="res-rows"></tbody></table>
       <p id="res-coins" class="coins"></p>
       <div class="row center"><button id="res-lobby" class="btn btn-main">Zur Lobby</button><span id="res-auto" class="hint"></span></div>
     </div>

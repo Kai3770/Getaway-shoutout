@@ -384,3 +384,144 @@ def test_bots_finish_every_map(map_id):
                 reason = e["reason"]
         g.events = []
     assert reason == "goal"
+
+
+def test_laser_pierces_through_several_runners():
+    g, rs = make(n=3)
+    a, b, c = rs
+    go(g)
+    stand(g, a, 200)
+    stand(g, b, 400)
+    stand(g, c, 560)
+    a.facing, a.ang = 1, 0.0
+    a.give("laser")
+    g.set_input(a.id, 0, ACTION)
+    settle(g, 8)
+    assert b.last_hit_by == a.id and c.last_hit_by == a.id and a.ammo == 2
+
+
+def test_grenade_launcher_three_bouncing_grenades():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    b.x = 3000
+    a.facing, a.ang = 1, 0.0
+    a.give("grenade")
+    g.set_input(a.id, 0, ACTION)
+    g.tick()
+    assert g.projectiles[0].kind == "grenade" and a.ammo == 2
+    settle(g, C.ITEMS["grenade"]["fuse"] + 2)
+    assert not [p for p in g.projectiles if p.kind == "grenade"]
+
+
+def test_antigrav_and_jetpack():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    stand(g, b, 420)
+    for r, item in ((a, "antigrav"), (b, "jetpack")):
+        r.give(item)
+        g.set_input(r.id, 0, ACTION)
+    g.tick()
+    assert a.antigrav and b.jetpack and not a.item and not b.item
+    y0 = b.y
+    settle(g, 40)
+    assert b.y < y0 - 60                                    # Jetpack hebt ab
+    assert g.snapshot()["p"][0][8] & 64
+
+
+def test_all_maps_have_eight_starts_and_valid_goal():
+    for mid, m in C.MAPS.items():
+        assert len(m["start"]) >= 8, mid
+        assert m["bounds"][0] < m["goal"]["x"] < m["bounds"][1], mid
+
+
+# --- Steuerung wie im Original & tödliche Waffen ---------------------------------------
+def test_holding_rotates_body_and_jump_follows_tilt():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    g.set_input(a.id, RIGHT, RIGHT)
+    settle(g, 14)
+    assert a.ang > 0.2 and a.contact <= 1            # hält: Figur kippt nach rechts, steht noch
+    g.set_input(a.id, 0, 0)
+    g.tick()
+    assert a.vy < -5 and a.vx > 4                    # loslassen: Sprung schräg nach rechts oben
+    stand(g, a, 200)
+    g.set_input(a.id, LEFT, LEFT)
+    settle(g, 14)
+    assert a.ang < -0.2
+
+
+def test_bullet_kills_then_respawn_at_checkpoint():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    stand(g, b, 420)
+    a.facing, a.ang = 1, 0.0
+    a.give("pistol")
+    b.give("shotgun")
+    g.set_input(a.id, 0, ACTION)
+    kills = []
+    for _ in range(20):
+        g.tick()
+        kills += [e for e in g.events if e["k"] == "kill"]
+        g.events = []
+    assert kills and kills[0]["id"] == b.id and kills[0]["by"] == a.id
+    assert not b.alive and b.ko and b.item is None and a.kills == 1
+    snap = g.snapshot()
+    flags = [p for p in snap["p"] if p[0] == b.id][0][8]
+    assert flags & 32 and flags & 256                # tot, aber als Ragdoll sichtbar
+    settle(g, C.PHYS["ko_ticks"] + 2)
+    cx = g.map["checkpoints"][b.checkpoint][0]
+    assert b.alive and abs(b.x - cx) < 40 and b.invuln
+
+
+def test_shield_blocks_kill():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    stand(g, b, 420)
+    a.facing, a.ang = 1, 0.0
+    a.give("sniper")
+    b.shield = 300
+    g.set_input(a.id, 0, ACTION)
+    settle(g, 15)
+    assert b.alive and b.last_hit_by == a.id
+
+
+def test_explosion_core_kills_even_owner():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    p = Gm.Projectile(1, "rocket", a.x + 20, a.y, 0, 0, a.id, 10, boom=dict(r=120, knock=17.0))
+    g.explode(p)
+    assert not a.alive and a.ko
+
+
+def test_press_right_always_goes_right_even_when_tilted_left():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    a.ang, a.vx = -0.8, -4.0                         # liegt noch schief nach links und rutscht nach links
+    g.set_input(a.id, RIGHT, RIGHT)
+    g.tick()
+    assert a.ang > -0.6                              # neigt sich sofort Richtung rechts
+    settle(g, 6)
+    assert a.ang > 0
+    g.set_input(a.id, 0, 0)
+    g.tick()
+    assert a.vx > 3 and a.facing == 1
+
+
+def test_landing_does_not_flip_direction():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    hold_and_release(g, a, RIGHT, 14)
+    for _ in range(200):
+        g.tick()
+        if a.contact == 0:
+            break
+    settle(g, 30)
+    assert a.ang >= -0.05 and a.facing == 1

@@ -11,6 +11,7 @@ import random
 from content import (BODY_R, CHARACTERS, CRATE_ITEMS, CRATE_RESPAWN, DIFFICULTY, ITEMS, MAPS, PHYS, TICK_RATE)
 
 LEFT, RIGHT, ACTION = 1, 2, 4
+THROWN = ("bomb", "grenade")       # Projektile mit Zündschnur, die abprallen
 COUNTDOWN = 3 * TICK_RATE
 FINISH_TICKS = 4 * TICK_RATE
 ROUND_TIME = 150 * TICK_RATE
@@ -74,6 +75,7 @@ class Runner:
         self.brain = None
         self.connected = True
         self.wins = 0
+        self.kills = 0
         self.reset((0.0, 0.0))
 
     def reset(self, pos):
@@ -93,7 +95,11 @@ class Runner:
         self.cd = 0
         self.shield = 0
         self.boots = 0
+        self.antigrav = 0
+        self.jetpack = 0
         self.dead = 0
+        self.hz_cd = 0
+        self.ko = 0                         # erschossen: Ragdoll fliegt noch, dann Respawn
         self.invuln = 0
         self.checkpoint = 0
         self.held = 0
@@ -117,6 +123,8 @@ class Projectile:
         self.id, self.kind = pid, kind
         self.x, self.y, self.vx, self.vy = x, y, vx, vy
         self.owner, self.life, self.knock, self.boom, self.fuse = owner, life, knock, boom, fuse
+        self.pierce = False
+        self.hit = set()
 
 
 class Game:
@@ -153,6 +161,8 @@ class Game:
         self.poly_segs(self.map["solid"], self.static_segs)
         self.movers = [dict(m, off=(0.0, 0.0), vel=(0.0, 0.0)) for m in self.map["movers"]]
         self.update_movers()
+        self.hazards = [dict(h, pos=(h["px"], h["py"] + h["len"]), vel=(0.0, 0.0)) for h in self.map.get("hazards", [])]
+        self.update_hazards()
         starts = list(self.map["start"])
         self.rng.shuffle(starts)
         for i, rid in enumerate(self.order):
@@ -173,12 +183,44 @@ class Game:
     def update_movers(self):
         self.mover_segs = []
         for i, m in enumerate(self.movers):
-            ph = 2 * math.pi * self.t / m["period"]
-            ox, oy = m["ax"] * math.sin(ph), m["ay"] * math.sin(ph)
+            sn = math.sin(2 * math.pi * self.t / m["period"] + m.get("phase", 0.0))
+            m["rawv"] = sn - m.get("raw", sn)
+            m["raw"] = sn
+            dw = m.get("dwell", 0.0)                        # >0: hält an beiden Enden kurz an (Bus, Fahrstuhl)
+            if dw:
+                sn = max(-1.0, min(1.0, sn * (1 + dw)))
+            m["s"] = sn
+            ox, oy = m["ax"] * sn, m["ay"] * sn
             m["vel"] = (ox - m["off"][0], oy - m["off"][1])
             m["off"] = (ox, oy)
             poly = [(x + ox, y + oy) for x, y in m["poly"]]
-            self.poly_segs([poly], self.mover_segs, i)
+            if m.get("oneway"):                             # Plattform (Bus, Fahrstuhl): nur von oben begehbar
+                xs = [p[0] for p in poly]
+                m["top"] = (min(xs), max(xs), min(p[1] for p in poly))
+            else:
+                self.poly_segs([poly], self.mover_segs, i)
+
+    def update_hazards(self):
+        """Abrissbirnen: Pendel, die Figuren wegschubsen (nicht tödlich)."""
+        for h in self.hazards:
+            th = h["amp"] * math.sin(2 * math.pi * self.t / h["period"] + h.get("phase", 0.0))
+            x, y = h["px"] + h["len"] * math.sin(th), h["py"] + h["len"] * math.cos(th)
+            h["vel"] = (x - h["pos"][0], y - h["pos"][1])
+            h["pos"] = (x, y)
+
+    def step_hazards(self):
+        for h in self.hazards:
+            hx, hy = h["pos"]
+            for r in self.runners.values():
+                if not r.alive or r.invuln or r.hz_cd:
+                    continue
+                dx, dy = r.x - hx, r.y - hy
+                d = math.hypot(dx, dy)
+                if d < h["r"] + BODY_R:
+                    nx, ny = (dx / d, dy / d) if d > 1e-6 else (0.0, -1.0)
+                    k = h["knock"]
+                    self.push(r, nx * k + h["vel"][0] * 0.8, ny * k - 4 + h["vel"][1] * 0.5, stun=30)
+                    r.hz_cd = 30
 
     def emit(self, _kind, **data):
         data["k"] = _kind
@@ -204,6 +246,7 @@ class Game:
             return
         self.t += 1
         self.update_movers()
+        self.update_hazards()
         if self.phase == "countdown":
             self.phase_t -= 1
             for r in self.runners.values():
@@ -237,6 +280,7 @@ class Game:
             self.step_runner(r)
         self.step_projectiles()
         self.step_crates()
+        self.step_hazards()
         if self.phase == "race":
             self.check_goal()
         if self.phase == "race" and self.phase_t <= 0:
@@ -247,6 +291,9 @@ class Game:
     def step_runner(self, r):
         if r.dead:
             r.dead -= 1
+            if r.ko:                                     # Ragdoll-Flug nach einem Treffer
+                r.ko -= 1
+                self.physics(r)
             if r.dead == 0:
                 self.respawn(r)
             return
@@ -254,6 +301,8 @@ class Game:
         held = r.held
         if r.stun:
             r.stun -= 1
+        if r.hz_cd:
+            r.hz_cd -= 1
         if r.invuln:
             r.invuln -= 1
         if r.cd:
@@ -262,12 +311,20 @@ class Game:
             r.shield -= 1
         if r.boots:
             r.boots -= 1
-        # Sprung laden: Richtung halten, beim Loslassen springen
+        if r.antigrav:
+            r.antigrav -= 1
+        if r.jetpack:
+            r.jetpack -= 1
+        # Wie im Original: Taste halten = Figur dreht sich in diese Richtung, loslassen = Sprung
         dirs = {LEFT: -1, RIGHT: 1}
         if r.charge_dir:
             bit = LEFT if r.charge_dir < 0 else RIGHT
             if held & bit:
                 r.charge = min(PHYS["charge_max"], r.charge + 1)
+                if not r.stun:                           # neigt sich IMMER in die gedrückte Richtung
+                    tgt = r.charge_dir * min(PHYS["lean_max"], 0.12 + r.charge * PHYS["lean_rate"])
+                    r.ang += (tgt - r.ang) * PHYS["lean_snap"]
+                    r.av = 0.0
             else:
                 self.try_jump(r, r.charge_dir, r.charge)
                 r.charge_dir, r.charge = 0, 0
@@ -275,8 +332,13 @@ class Game:
             for bit, d in dirs.items():
                 if held & bit:
                     r.charge_dir, r.charge = d, 1
+                    r.facing = d
+                    if not r.stun:                       # sofort in die neue Richtung neigen
+                        r.ang += (d * 0.12 - r.ang) * PHYS["lean_snap"]
+                        r.av = 0.0
                     break
                 if pressed & bit:                        # sehr kurz getippt
+                    r.facing = d
                     self.try_jump(r, d, 0)
                     break
         if r.buffer:
@@ -304,32 +366,35 @@ class Game:
             r.buffer = (d, charge, PHYS["jump_buffer"])
 
     def jump(self, r, d, charge):
-        c = clamp(max(charge, 5) / PHYS["charge_max"], 0.0, 1.0)
+        """Sprung entlang der Körperachse: aufrecht = hoch, schräg = weit, fast liegend = flach und schnell."""
         mult = ITEMS["boots"]["jump_mult"] if r.boots else 1.0
-        jx = d * lerp(*PHYS["jump_vx"], c) * mult
-        jy = -lerp(*PHYS["jump_vy"], c) * mult
-        # Der Körper kippt den Sprung mit – je schiefer die Figur liegt, desto chaotischer
-        tilt = r.ang * PHYS["jump_tilt"]
-        ct, st = math.cos(tilt), math.sin(tilt)
-        jx, jy = jx * ct - jy * st, jx * st + jy * ct
-        r.vx = r.vx * 0.3 + jx
-        r.vy = jy
-        r.av += d * lerp(*PHYS["jump_spin"], c) * (0.7 + 0.6 * self.rng.random())
+        # Der Sprung geht immer in die gedrückte Richtung – Neigung bestimmt nur, wie flach/weit
+        lean = clamp(r.ang * d, 0.0, PHYS["lean_max"])
+        up_x, up_y = d * math.sin(lean), -math.cos(lean)
+        p = PHYS["jump_power"] * mult
+        keep = r.vx * 0.35 if r.vx * d > 0 else 0.0      # alter Schwung gegen die Richtung zählt nicht
+        r.vx = keep + up_x * p + d * PHYS["jump_side"]
+        r.vy = min(r.vy, 0) * 0.3 + up_y * p
+        r.ang, r.av = d * lean, d * PHYS["jump_spin"]
         r.facing = d
         r.contact = 99
         r.mover = None
+        c = clamp(charge / PHYS["charge_max"], 0.0, 1.0)
         self.emit("jump", id=r.id, c=round(c, 2))
 
     def physics(self, r):
-        g = PHYS["gravity"]
+        g = PHYS["gravity"] * (ITEMS["antigrav"]["gravity_mult"] if r.antigrav else 1.0)
         r.vy = min(r.vy + g, PHYS["max_fall"])
+        if r.jetpack and r.alive:                       # Jetpack: schiebt nach oben und in Blickrichtung
+            fx, fy = ITEMS["jetpack"]["thrust"]
+            r.vx += r.facing * fx
+            r.vy = max(r.vy - fy, -7.0)
         sp = math.hypot(r.vx, r.vy)
         if sp > PHYS["max_speed"]:
             r.vx, r.vy = r.vx / sp * PHYS["max_speed"], r.vy / sp * PHYS["max_speed"]
         if r.mover is not None and r.contact == 0:      # auf bewegter Plattform mitfahren
             mv = self.movers[r.mover]["vel"]
-            r.x += mv[0]
-            r.y += mv[1]
+            r.x += mv[0]                                # waagerecht mitnehmen; senkrecht über die Geschwindigkeit
         r.contact += 1
         r.mover = None
         steps = max(1, min(5, int(math.ceil(math.hypot(r.vx, r.vy) / (BODY_R * 0.5)))))
@@ -340,8 +405,9 @@ class Game:
             self.collide(r, prev_y)
         if r.contact == 0:
             r.vx *= PHYS["ground_friction"]
-            r.av *= PHYS["ang_drag_ground"]
-            r.av -= math.sin(r.ang) * PHYS["upright_spring"]           # wackelt sich wieder auf
+            if not (r.charge_dir and r.alive):          # beim Halten nicht gegen das Neigen arbeiten
+                r.av *= 0.5                              # am Boden ruhig wieder aufrichten, ohne Überschwingen
+                r.ang -= r.ang * PHYS["upright_rate"]
         else:
             r.vx *= PHYS["air_drag"]
             r.av *= PHYS["ang_drag_air"]
@@ -370,6 +436,13 @@ class Game:
         for x1, x2, y in self.map["soft"]:
             if x1 <= r.x <= x2 and r.vy >= 0 and prev_y + R <= y + 2 and r.y + R > y:
                 self.resolve(r, 0.0, -1.0, r.y + R - y, (0.0, 0.0), None)
+        for i, m in enumerate(self.movers):
+            if not m.get("oneway"):
+                continue
+            x1, x2, y = m["top"]
+            vx, vy = m["vel"]
+            if x1 <= r.x <= x2 and r.vy >= vy - 1.0 and prev_y + R <= y - vy + 3 and r.y + R > y:
+                self.resolve(r, 0.0, -1.0, r.y + R - y, (vx, vy), i)
 
     def resolve(self, r, nx, ny, pen, pvel, mover):
         r.x += nx * pen
@@ -381,7 +454,7 @@ class Game:
             rvx -= (1 + e) * vn * nx
             rvy -= (1 + e) * vn * ny
             # Aufprall dreht den Körper etwas (Ragdoll)
-            r.av += (rvx * ny - rvy * nx) * 0.004
+            r.av += (rvx * ny - rvy * nx) * 0.001
         r.vx, r.vy = rvx + pvel[0], rvy + pvel[1]
         if ny < -0.45:                                  # Boden (Normale zeigt nach oben)
             r.contact = 0
@@ -390,22 +463,30 @@ class Game:
 
     def track_progress(self, r):
         cps = self.map["checkpoints"]
-        while r.checkpoint + 1 < len(cps) and r.x >= cps[r.checkpoint + 1][0] and r.contact == 0:
+        while (r.checkpoint + 1 < len(cps) and r.contact == 0 and self.cp_reached(r, cps[r.checkpoint + 1])):
             r.checkpoint += 1
             self.emit("checkpoint", id=r.id, n=r.checkpoint)
+
+    @staticmethod
+    def cp_reached(r, cp):
+        x, y = cp[0], cp[1]
+        if len(cp) > 2 and cp[2] < 0:                  # Checkpoint auf einem Weg nach links
+            return r.x <= x and r.y <= y + 200
+        return r.x >= x and r.y <= y + 200
 
     def goal_dist(self, r):
         g = self.map["goal"]
         return math.hypot(r.x - (g["x"] + g["w"] / 2), r.y - (g["y"] + g["h"] / 2))
 
     def fall(self, r):
+        r.ko = 0
         r.dead = PHYS["respawn_ticks"]
         r.item, r.ammo = None, 0
         r.charge_dir, r.charge, r.buffer = 0, 0, None
         self.emit("fall", id=r.id, x=round(r.x), y=round(min(r.y, self.map["death_y"])))
 
     def respawn(self, r):
-        x, y = self.map["checkpoints"][r.checkpoint]
+        x, y = self.map["checkpoints"][r.checkpoint][:2]
         cp = r.checkpoint
         held = r.held
         wins = r.wins
@@ -415,6 +496,8 @@ class Game:
         r.held = held
         r.prev_held = held
         r.invuln = PHYS["respawn_invuln"]
+        if r.brain:
+            r.brain.wp, r.brain.best = 0, None
         self.emit("respawn", id=r.id)
 
     # -- Gegenstände --------------------------------------------------------------------
@@ -427,10 +510,7 @@ class Game:
         it = ITEMS[r.item]
         kind = it["kind"]
         if kind == "power":
-            if r.item == "shield":
-                r.shield = it["duration"]
-            else:
-                r.boots = it["duration"]
+            setattr(r, r.item, it["duration"])            # shield / boots / antigrav / jetpack
             self.emit("power", id=r.id, item=r.item)
             r.give(None)
             return
@@ -438,7 +518,7 @@ class Game:
         mx, my = r.x + ax * (BODY_R + 8), r.y + ay * (BODY_R + 8) - 6
         if kind == "throw":
             self.seq += 1
-            self.projectiles.append(Projectile(self.seq, "bomb", mx, my, ax * it["speed"] + r.vx * 0.5,
+            self.projectiles.append(Projectile(self.seq, it.get("proj", "bomb"), mx, my, ax * it["speed"] + r.vx * 0.5,
                                                ay * it["speed"] - 5 + r.vy * 0.3, r.id, 9999, boom=it["boom"],
                                                fuse=it["fuse"]))
         else:
@@ -448,10 +528,10 @@ class Game:
                 off = (i - (n - 1) / 2) * spread / max(1, n - 1) * 2 if n > 1 else self.rng.uniform(-spread, spread) / 2
                 a = math.atan2(ay, ax) + math.radians(off)
                 self.seq += 1
-                kindp = "rocket" if r.item == "rocket" else ("slug" if r.item == "sniper" else "bullet")
-                self.projectiles.append(Projectile(self.seq, kindp, mx, my, math.cos(a) * it["speed"],
-                                                   math.sin(a) * it["speed"], r.id, it["life"], knock=it["knock"],
-                                                   boom=it.get("boom")))
+                pr = Projectile(self.seq, it.get("proj", "bullet"), mx, my, math.cos(a) * it["speed"],
+                                math.sin(a) * it["speed"], r.id, it["life"], knock=it["knock"], boom=it.get("boom"))
+                pr.pierce = bool(it.get("pierce"))
+                self.projectiles.append(pr)
             r.vx -= ax * it["recoil"]
             r.vy -= ay * it["recoil"]
         r.cd = it["cd"]
@@ -460,22 +540,36 @@ class Game:
         if r.ammo <= 0:
             r.give(None)
 
-    def push(self, r, ix, iy, stun=None, by=None):
-        """Treffer: Rückstoß + Drall + kurz betäubt. Schild schluckt das meiste."""
+    def push(self, r, ix, iy, stun=None, by=None, lethal=False):
+        """Treffer: Rückstoß + Drall. Tödliche Treffer erledigen die Figur (Ragdoll, dann Respawn am Checkpoint).
+        Der Schild fängt Kugeln ab und schluckt den Großteil des Rückstoßes."""
         if not r.alive or r.invuln:
             return False
         k = 0.15 if r.shield else 1.0
         r.vx += ix * k
         r.vy += iy * k
-        r.av += (self.rng.random() - 0.5) * 0.5 * k + (ix * 0.01)
+        r.av += (self.rng.random() - 0.5) * 0.25 * k + (ix * 0.006)
         r.contact = 99
         r.mover = None
-        r.stun = max(r.stun, int((stun or PHYS["stun"]) * k))
-        r.charge_dir, r.charge = 0, 0
+        r.charge_dir, r.charge, r.buffer = 0, 0, None
         r.last_hit_by = by
         self.emit("hit", id=r.id, by=by, x=round(r.x), y=round(r.y), f=round(math.hypot(ix, iy) * k, 1),
                   shield=bool(r.shield))
+        if lethal and not r.shield:
+            self.kill(r, by)
+        else:
+            r.stun = max(r.stun, int((stun or PHYS["stun"]) * k))
         return True
+
+    def kill(self, r, by):
+        r.dead = r.ko = PHYS["ko_ticks"]
+        r.item, r.ammo, r.stun = None, 0, 0
+        r.av += (self.rng.random() - 0.5) * 0.6
+        r.vy = min(r.vy, 0) - 3
+        killer = self.runners.get(by) if by != r.id else None
+        if killer:
+            killer.kills += 1
+        self.emit("kill", id=r.id, by=killer.id if killer else None, x=round(r.x), y=round(r.y))
 
     def explode(self, p):
         bm = p.boom
@@ -490,13 +584,13 @@ class Game:
                 dx, dy, d = 0.0, -1.0, 1.0
             nx, ny = dx / d, dy / d - 0.6                # Explosionen schleudern immer etwas nach oben
             n = math.hypot(nx, ny)
-            self.push(r, nx / n * f, ny / n * f, stun=34, by=p.owner)
+            self.push(r, nx / n * f, ny / n * f, stun=34, by=p.owner, lethal=d < bm["r"] * 0.7)
 
     def step_projectiles(self):
         segs = self.static_segs + self.mover_segs
         for p in list(self.projectiles):
             p.life -= 1
-            if p.kind == "bomb":
+            if p.kind in THROWN:
                 p.vy = min(p.vy + 0.5, 18)
                 ox, oy = p.x, p.y
                 p.x += p.vx
@@ -532,7 +626,7 @@ class Game:
                 if t is not None and (best_t is None or t < best_t):
                     best_t, hit_r = t, None
             for r in self.runners.values():
-                if r.id == p.owner or not r.alive:
+                if r.id == p.owner or not r.alive or r.id in p.hit:
                     continue
                 t = seg_circle_t(p1, p2, (r.x, r.y), BODY_R)
                 if t is not None and (best_t is None or t < best_t):
@@ -542,13 +636,21 @@ class Game:
                 if p.life <= 0 or p.y > self.map["death_y"]:
                     self.projectiles.remove(p)
                 continue
+            if hit_r is not None and p.pierce:          # Laser geht durch Figuren hindurch
+                sp = math.hypot(p.vx, p.vy) or 1
+                self.push(hit_r, p.vx / sp * p.knock, p.vy / sp * p.knock - p.knock * 0.3, by=p.owner, lethal=True)
+                p.hit.add(hit_r.id)
+                p.x, p.y = p2
+                if p.life <= 0:
+                    self.projectiles.remove(p)
+                continue
             p.x, p.y = p1[0] + (p2[0] - p1[0]) * best_t, p1[1] + (p2[1] - p1[1]) * best_t
             self.projectiles.remove(p)
             if p.boom:
                 self.explode(p)
             elif hit_r is not None:
                 sp = math.hypot(p.vx, p.vy) or 1
-                self.push(hit_r, p.vx / sp * p.knock, p.vy / sp * p.knock - p.knock * 0.3, by=p.owner)
+                self.push(hit_r, p.vx / sp * p.knock, p.vy / sp * p.knock - p.knock * 0.3, by=p.owner, lethal=True)
             else:
                 self.emit("spark", x=round(p.x), y=round(p.y))
 
@@ -591,7 +693,7 @@ class Game:
     def results(self):
         rows = sorted(self.runners.values(), key=lambda r: -r.wins)
         return dict(winner=self.match_winner, rounds=self.round,
-                    rows=[dict(id=r.id, name=r.name, char=r.char, bot=bool(r.bot), wins=r.wins,
+                    rows=[dict(id=r.id, name=r.name, char=r.char, bot=bool(r.bot), wins=r.wins, kills=r.kills,
                                won=r.id == self.match_winner) for r in rows])
 
     # -- Netz-Darstellung ------------------------------------------------------------------
@@ -600,14 +702,16 @@ class Game:
         for rid in self.order:
             r = self.runners[rid]
             flags = ((1 if r.stun else 0) | (2 if r.shield else 0) | (4 if r.boots else 0) | (8 if r.invuln else 0)
-                     | (16 if r.contact <= 1 else 0) | (32 if r.dead else 0))
+                     | (16 if r.contact <= 1 else 0) | (32 if r.dead else 0) | (64 if r.antigrav else 0)
+                     | (128 if r.jetpack else 0) | (256 if r.ko else 0))
             ps.append([r.id, round(r.x, 1), round(r.y, 1), round(r.ang, 3), r.facing, r.charge * r.charge_dir,
                        r.item or "", r.ammo, flags, r.wins, round(r.vx, 1), round(r.vy, 1)])
         prs = [[p.id, p.kind, round(p.x, 1), round(p.y, 1), round(p.vx, 1), round(p.vy, 1), p.fuse] for p in self.projectiles]
         crates = [[c["item"] if not c["wait"] else ""] for c in self.crates]
         movers = [[round(m["off"][0], 1), round(m["off"][1], 1)] for m in self.movers]
         return dict(t=self.t, ph=self.phase, pt=max(0, self.phase_t), rd=self.round, map=self.map_id, p=ps, pr=prs,
-                    c=crates, m=movers, w=self.round_winner, e=self.events)
+                    c=crates, m=movers, h=[[round(h['pos'][0], 1), round(h['pos'][1], 1)] for h in self.hazards],
+                    w=self.round_winner, e=self.events)
 
     def roster(self):
         return [dict(id=r.id, name=r.name, char=r.char, bot=bool(r.bot)) for r in self.runners.values()]
@@ -628,6 +732,32 @@ class Brain:
         self.dir = 0
         self.best = None
         self.stuck = 0
+        self.wp = 0
+
+    def target(self, g, r):
+        """Nächster Wegpunkt der Map (für Strecken, die nach oben oder zurück führen), sonst das Ziel."""
+        route = g.map.get("route", [])
+        if self.wp == 0 and r.checkpoint and route:          # nach Respawn: passenden Wegpunkt wählen
+            self.wp = min(range(len(route)), key=lambda i: math.hypot(route[i]["x"] - r.x, route[i]["y"] - r.y))
+        if 0 < self.wp < len(route) and r.contact <= 1 and r.y > route[self.wp]["y"] + 220:
+            for j in range(self.wp - 1, -1, -1):              # runtergefallen: zurück zum passenden Wegpunkt
+                if abs(route[j]["y"] - r.y) < 120:
+                    self.wp, self.best = j, None
+                    break
+        while self.wp < len(route):
+            w = route[self.wp]
+            if "ride" in w:
+                return w["x"], w["y"], w
+            px = route[self.wp - 1]["x"] if self.wp else g.map["start"][0][0]
+            dirw = (1 if w["x"] > px else -1) if abs(w["x"] - px) > 60 else 0
+            passed = dirw and (r.x - w["x"]) * dirw > 0
+            if (abs(r.x - w["x"]) < 90 or passed) and r.y <= w["y"] + 60 and r.contact <= 1:
+                self.wp += 1
+                self.best = None
+                continue
+            return w["x"], w["y"], None
+        gl = g.map["goal"]
+        return gl["x"] + gl["w"] / 2, gl["y"] + gl["h"] / 2, None
 
     def update(self, g, r):
         # Schießen / Power-ups
@@ -660,18 +790,56 @@ class Brain:
             return
         if r.contact > PHYS["coyote"] or r.stun:
             return
-        d = g.goal_dist(r)
+        if abs(r.ang) > 0.4 and self.rng.random() < 0.85:   # erst wieder aufrichten lassen
+            return
+        tx, ty, ride = self.target(g, r)
+        if ride is not None:                         # Bus/Fahrstuhl: einsteigen, mitfahren, aussteigen
+            m = g.movers[ride["ride"]]
+            pxs = [p[0] + m["off"][0] for p in m["poly"]]
+            ptop = min(p[1] for p in m["poly"]) + m["off"][1]
+            on = r.mover == ride["ride"] or (min(pxs) - 5 <= r.x <= max(pxs) + 5 and abs(r.y + BODY_R - ptop) < 30)
+            if ride.get("zone"):                         # Fahrstuhl: reinstellen und warten
+                on = min(pxs) + 8 <= r.x <= max(pxs) - 8 and (on or abs(r.y - ride["y"]) < 60)
+                if not on:
+                    tx, ty = (min(pxs) + max(pxs)) / 2, ride["y"]
+                    ride = dict(ride, x=tx)
+            if on:
+                if m["s"] * ride["exit"] < 0.98:
+                    self.wait = 4
+                    return
+                self.wp += 1
+                tx, ty, ride = self.target(g, r)
+            elif ride.get("zone"):
+                pass
+            elif abs(r.x - ride["x"]) < 60 and abs(r.y - ride["y"]) < 90:
+                if m["s"] * ride["board"] < 0.98 or m["rawv"] * ride["board"] < 0:   # nur am Anfang des Halts
+                    self.wait = 3
+                    return
+                xs = [p[0] + m["off"][0] for p in m["poly"]]
+                mcx = (min(xs) + max(xs)) / 2
+                self.dir = 1 if mcx > r.x else -1
+                dist = abs(mcx - r.x)                        # Sprungweite passend zur Mitte der Plattform
+                self.hold = 2 if dist < 110 else min(10, 2 + int((dist - 100) / 32))
+                self.best = None
+                return
+            else:
+                tx, ty = ride["x"], ride["y"]
+        if ride is not None and ride.get("zone") and abs(tx - r.x) < 450:
+            c0 = 0.0 if abs(tx - r.x) < 160 else 0.15     # zum Fahrstuhl: kleine Sprünge, nicht drüber hinaus
+        else:
+            c0 = None
+        d = math.hypot(tx - r.x, ty - r.y)
         if self.best is None or d < self.best - 30:
             self.best, self.stuck = d, 0
         else:
             self.stuck += 1
-        gl = g.map["goal"]
-        gx = gl["x"] + gl["w"] / 2
-        self.dir = 1 if gx > r.x else -1
+        self.dir = 1 if tx > r.x else -1
         lo, hi = self.cfg["charge"]
         c = self.rng.uniform(lo, hi)
-        if gl["y"] + gl["h"] < r.y - 120:
-            c = max(c, 0.75)                         # Ziel liegt höher: kräftiger springen
+        if ty < r.y - 90 and self.rng.random() < 0.6:
+            c = min(c, 0.35)                         # Ziel liegt höher: steiler springen
+        if ty < r.y - 90 and abs(tx - r.x) < 140:
+            c = min(c, 0.05)                         # direkt darüber: gerade hoch
         if self.stuck > 3:                            # festgefahren: meist mit voller Kraft, manchmal anders
             c = self.rng.uniform(0.85, 1.0) if self.rng.random() < 0.7 else self.rng.uniform(0.2, 0.8)
             if self.rng.random() < 0.3:
@@ -679,6 +847,11 @@ class Brain:
             if self.stuck > 8:
                 self.stuck = 0
                 self.best = None
-        if abs(gx - r.x) < 160:
-            c = min(c, 0.45)
-        self.hold = max(1, int(c * PHYS["charge_max"]))
+        if abs(tx - r.x) < 160:
+            c = min(c, 0.3)
+        if ride is not None:                          # zum Einstieg: nur kleine Hüpfer, nicht in die Lücke
+            c = min(c, 0.25 if abs(tx - r.x) > 200 else 0.0)
+        if c0 is not None:
+            c = c0
+        # Halten dreht die Figur: kurz = steil nach oben, länger = flach und weit (über ~20 Ticks kippt sie zu sehr)
+        self.hold = max(2, int(2 + c * 17))
