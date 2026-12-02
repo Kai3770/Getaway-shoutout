@@ -384,3 +384,53 @@ def test_bots_finish_every_map(map_id):
                 reason = e["reason"]
         g.events = []
     assert reason == "goal"
+
+
+def test_laser_pierces_through_several_runners():
+    g, rs = make(n=3)
+    a, b, c = rs
+    go(g)
+    stand(g, a, 200)
+    stand(g, b, 400)
+    stand(g, c, 560)
+    a.facing, a.ang = 1, 0.0
+    a.give("laser")
+    g.set_input(a.id, 0, ACTION)
+    settle(g, 8)
+    assert b.last_hit_by == a.id and c.last_hit_by == a.id and a.ammo == 2
+
+
+def test_grenade_launcher_three_bouncing_grenades():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    b.x = 3000
+    a.facing, a.ang = 1, 0.0
+    a.give("grenade")
+    g.set_input(a.id, 0, ACTION)
+    g.tick()
+    assert g.projectiles[0].kind == "grenade" and a.ammo == 2
+    settle(g, C.ITEMS["grenade"]["fuse"] + 2)
+    assert not [p for p in g.projectiles if p.kind == "grenade"]
+
+
+def test_antigrav_and_jetpack():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    stand(g, b, 420)
+    for r, item in ((a, "antigrav"), (b, "jetpack")):
+        r.give(item)
+        g.set_input(r.id, 0, ACTION)
+    g.tick()
+    assert a.antigrav and b.jetpack and not a.item and not b.item
+    y0 = b.y
+    settle(g, 40)
+    assert b.y < y0 - 60                                    # Jetpack hebt ab
+    assert g.snapshot()["p"][0][8] & 64
+
+
+def test_all_maps_have_eight_starts_and_valid_goal():
+    for mid, m in C.MAPS.items():
+        assert len(m["start"]) >= 8, mid
+        assert m["bounds"][0] < m["goal"]["x"] < m["bounds"][1], mid

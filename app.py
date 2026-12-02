@@ -5,7 +5,7 @@
 Starten:   pip install -r requirements.txt
            python app.py
 Spielen:   http://localhost:5000 – Freunde im selben Netz öffnen die angezeigte LAN-Adresse.
-           Pro Browser können 1 oder 2 Leute spielen (W/E/R und I/O/P an einer Tastatur).
+           Pro Browser können 1 bis 3 Leute spielen (W/E/R, I/O/P und Pfeiltasten an einer Tastatur).
 
 Aufbau
     content.py    Maps, Waffen, Charaktere, Physik-Zahlen
@@ -33,7 +33,8 @@ DB_FILE = os.environ.get("FLUCHT_DB", os.path.join(BASE_DIR, "profiles.json"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "5000"))
 ROOM = "rennen"
-MAX_RUNNERS = 6
+MAX_RUNNERS = 8
+MAX_LOCAL = 3                  # Spieler pro Browser/Tastatur
 RESULTS_SECONDS = 15
 NAME_RE = re.compile(r"^[A-Za-z0-9_\-. äöüÄÖÜß]{2,16}$")
 PROTOCOL = dict(
@@ -355,18 +356,18 @@ def guarded(fn):
 @socketio.on("join")
 @guarded
 def on_join(sid, data):
-    """data: {players: [{name, token}, {name, token}?]} – 1 oder 2 Spieler an diesem Browser."""
+    """data: {players: [{name, token}, ...]} – 1 bis MAX_LOCAL Spieler an diesem Browser."""
     if sid in LOBBY.clients:
         return
     entries = data.get("players")
-    if not isinstance(entries, list) or not 1 <= len(entries) <= 2:
-        raise ValueError("Bitte 1 oder 2 Spieler angeben.")
+    if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_LOCAL:
+        raise ValueError("Bitte 1 bis %d Spieler angeben." % MAX_LOCAL)
     names, tokens = [], {}
     for e in entries:
         e = e if isinstance(e, dict) else {}
         prof, tok = PROFILES.login(e.get("name"), e.get("token"))
         if prof["name"].lower() in (n.lower() for n in names):
-            raise ValueError("Zwei Spieler brauchen zwei verschiedene Namen.")
+            raise ValueError("Jeder Spieler braucht einen eigenen Namen.")
         names.append(prof["name"])
         if tok:
             tokens[prof["name"]] = tok
@@ -459,11 +460,11 @@ def on_start(sid, data):
 
 @socketio.on("input")
 def on_input(data=None):
-    """data: {h: [held0, held1], p: [pressed0, pressed1]} – je lokaler Spieler."""
+    """data: {h: [held0, held1, held2], p: [pressed0, ...]} – je lokaler Spieler."""
     if not isinstance(data, dict):
         return
     h, p = data.get("h"), data.get("p")
-    if not isinstance(h, list) or not isinstance(p, list) or len(h) > 2 or len(p) > 2:
+    if not isinstance(h, list) or not isinstance(p, list) or len(h) > MAX_LOCAL or len(p) > MAX_LOCAL:
         return
     sid = request.sid
     with LOBBY.lock:

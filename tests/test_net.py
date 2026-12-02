@@ -148,6 +148,25 @@ def test_two_local_players_shop_race_rewards_disconnect():
     assert not A.LOBBY.clients
 
 
+def test_three_local_players_and_limit():
+    reset()
+    a = Client([{"name": "Ari"}, {"name": "Bo"}, {"name": "Cy"}]).connect()
+    w = a.wait("welcome")
+    assert len(w["ids"]) == 3 and w["ids"][2].endswith("#2")
+    x = Client([{"name": "D1"}, {"name": "D2"}, {"name": "D3"}, {"name": "D4"}]).connect()
+    time.sleep(0.4)
+    assert x.errors and "1 bis 3" in x.errors[0]
+    x.sio.disconnect()
+    a.sio.emit("start")
+    a.wait("start")
+    a.sio.emit("input", {"h": [0, 0, 2], "p": [0, 0, 2]})
+    time.sleep(0.3)
+    with A.LOBBY.lock:
+        assert A.LOBBY.game.runners[w["ids"][2]].held == 2
+    a.sio.disconnect()
+    time.sleep(0.3)
+
+
 def test_disconnect_mid_race_and_spectator_join():
     reset()
     a = Client([{"name": "Host"}]).connect()

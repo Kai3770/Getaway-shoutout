@@ -119,3 +119,5 @@ table.keys td { padding: 5px 4px; border-bottom: 1px solid #ffffff0d; }
 #toasts { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 50; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
 #toasts div { background: #1c1830f2; border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 8px 14px; border-radius: 10px; font-size: .9rem; animation: pop .25s; }
 #toasts div.err { border-left-color: var(--accent2); }
+.seg-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); margin: 6px 0; }
+.seg-row select { width: 80px; }

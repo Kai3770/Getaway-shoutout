@@ -11,6 +11,7 @@ import random
 from content import (BODY_R, CHARACTERS, CRATE_ITEMS, CRATE_RESPAWN, DIFFICULTY, ITEMS, MAPS, PHYS, TICK_RATE)
 
 LEFT, RIGHT, ACTION = 1, 2, 4
+THROWN = ("bomb", "grenade")       # Projektile mit Zündschnur, die abprallen
 COUNTDOWN = 3 * TICK_RATE
 FINISH_TICKS = 4 * TICK_RATE
 ROUND_TIME = 150 * TICK_RATE
@@ -93,6 +94,8 @@ class Runner:
         self.cd = 0
         self.shield = 0
         self.boots = 0
+        self.antigrav = 0
+        self.jetpack = 0
         self.dead = 0
         self.invuln = 0
         self.checkpoint = 0
@@ -117,6 +120,8 @@ class Projectile:
         self.id, self.kind = pid, kind
         self.x, self.y, self.vx, self.vy = x, y, vx, vy
         self.owner, self.life, self.knock, self.boom, self.fuse = owner, life, knock, boom, fuse
+        self.pierce = False
+        self.hit = set()
 
 
 class Game:
@@ -262,6 +267,10 @@ class Game:
             r.shield -= 1
         if r.boots:
             r.boots -= 1
+        if r.antigrav:
+            r.antigrav -= 1
+        if r.jetpack:
+            r.jetpack -= 1
         # Sprung laden: Richtung halten, beim Loslassen springen
         dirs = {LEFT: -1, RIGHT: 1}
         if r.charge_dir:
@@ -321,8 +330,12 @@ class Game:
         self.emit("jump", id=r.id, c=round(c, 2))
 
     def physics(self, r):
-        g = PHYS["gravity"]
+        g = PHYS["gravity"] * (ITEMS["antigrav"]["gravity_mult"] if r.antigrav else 1.0)
         r.vy = min(r.vy + g, PHYS["max_fall"])
+        if r.jetpack and r.alive:                       # Jetpack: schiebt nach oben und in Blickrichtung
+            fx, fy = ITEMS["jetpack"]["thrust"]
+            r.vx += r.facing * fx
+            r.vy = max(r.vy - fy, -7.0)
         sp = math.hypot(r.vx, r.vy)
         if sp > PHYS["max_speed"]:
             r.vx, r.vy = r.vx / sp * PHYS["max_speed"], r.vy / sp * PHYS["max_speed"]
@@ -427,10 +440,7 @@ class Game:
         it = ITEMS[r.item]
         kind = it["kind"]
         if kind == "power":
-            if r.item == "shield":
-                r.shield = it["duration"]
-            else:
-                r.boots = it["duration"]
+            setattr(r, r.item, it["duration"])            # shield / boots / antigrav / jetpack
             self.emit("power", id=r.id, item=r.item)
             r.give(None)
             return
@@ -438,7 +448,7 @@ class Game:
         mx, my = r.x + ax * (BODY_R + 8), r.y + ay * (BODY_R + 8) - 6
         if kind == "throw":
             self.seq += 1
-            self.projectiles.append(Projectile(self.seq, "bomb", mx, my, ax * it["speed"] + r.vx * 0.5,
+            self.projectiles.append(Projectile(self.seq, it.get("proj", "bomb"), mx, my, ax * it["speed"] + r.vx * 0.5,
                                                ay * it["speed"] - 5 + r.vy * 0.3, r.id, 9999, boom=it["boom"],
                                                fuse=it["fuse"]))
         else:
@@ -448,10 +458,10 @@ class Game:
                 off = (i - (n - 1) / 2) * spread / max(1, n - 1) * 2 if n > 1 else self.rng.uniform(-spread, spread) / 2
                 a = math.atan2(ay, ax) + math.radians(off)
                 self.seq += 1
-                kindp = "rocket" if r.item == "rocket" else ("slug" if r.item == "sniper" else "bullet")
-                self.projectiles.append(Projectile(self.seq, kindp, mx, my, math.cos(a) * it["speed"],
-                                                   math.sin(a) * it["speed"], r.id, it["life"], knock=it["knock"],
-                                                   boom=it.get("boom")))
+                pr = Projectile(self.seq, it.get("proj", "bullet"), mx, my, math.cos(a) * it["speed"],
+                                math.sin(a) * it["speed"], r.id, it["life"], knock=it["knock"], boom=it.get("boom"))
+                pr.pierce = bool(it.get("pierce"))
+                self.projectiles.append(pr)
             r.vx -= ax * it["recoil"]
             r.vy -= ay * it["recoil"]
         r.cd = it["cd"]
@@ -496,7 +506,7 @@ class Game:
         segs = self.static_segs + self.mover_segs
         for p in list(self.projectiles):
             p.life -= 1
-            if p.kind == "bomb":
+            if p.kind in THROWN:
                 p.vy = min(p.vy + 0.5, 18)
                 ox, oy = p.x, p.y
                 p.x += p.vx
@@ -532,7 +542,7 @@ class Game:
                 if t is not None and (best_t is None or t < best_t):
                     best_t, hit_r = t, None
             for r in self.runners.values():
-                if r.id == p.owner or not r.alive:
+                if r.id == p.owner or not r.alive or r.id in p.hit:
                     continue
                 t = seg_circle_t(p1, p2, (r.x, r.y), BODY_R)
                 if t is not None and (best_t is None or t < best_t):
@@ -540,6 +550,14 @@ class Game:
             if best_t is None:
                 p.x, p.y = p2
                 if p.life <= 0 or p.y > self.map["death_y"]:
+                    self.projectiles.remove(p)
+                continue
+            if hit_r is not None and p.pierce:          # Laser geht durch Figuren hindurch
+                sp = math.hypot(p.vx, p.vy) or 1
+                self.push(hit_r, p.vx / sp * p.knock, p.vy / sp * p.knock - p.knock * 0.3, by=p.owner)
+                p.hit.add(hit_r.id)
+                p.x, p.y = p2
+                if p.life <= 0:
                     self.projectiles.remove(p)
                 continue
             p.x, p.y = p1[0] + (p2[0] - p1[0]) * best_t, p1[1] + (p2[1] - p1[1]) * best_t
@@ -600,7 +618,8 @@ class Game:
         for rid in self.order:
             r = self.runners[rid]
             flags = ((1 if r.stun else 0) | (2 if r.shield else 0) | (4 if r.boots else 0) | (8 if r.invuln else 0)
-                     | (16 if r.contact <= 1 else 0) | (32 if r.dead else 0))
+                     | (16 if r.contact <= 1 else 0) | (32 if r.dead else 0) | (64 if r.antigrav else 0)
+                     | (128 if r.jetpack else 0))
             ps.append([r.id, round(r.x, 1), round(r.y, 1), round(r.ang, 3), r.facing, r.charge * r.charge_dir,
                        r.item or "", r.ammo, flags, r.wins, round(r.vx, 1), round(r.vy, 1)])
         prs = [[p.id, p.kind, round(p.x, 1), round(p.y, 1), round(p.vx, 1), round(p.vy, 1), p.fuse] for p in self.projectiles]
