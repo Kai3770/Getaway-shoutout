@@ -375,14 +375,14 @@
     switch (e.k) {
       case 'jump': if (S.ids.includes(e.id)) sfx.jump(e.c); FX.dust(posOf(e.id), 4); break;
       case 'shot': sfx.shot(e.item); break;
-      case 'hit': FX.sparks(e.x, e.y, e.f, e.shield); sfx.hit(e.f); if (S.ids.includes(e.id)) cam.shake = Math.max(cam.shake, clamp(e.f, 3, 14)); break;
-      case 'boom': FX.boom(e.x, e.y, e.r); sfx.boom(); cam.shake = Math.max(cam.shake, 14); break;
+      case 'hit': FX.sparks(e.x, e.y, e.f, e.shield); sfx.hit(e.f); if (S.ids.includes(e.id)) cam.shake = Math.max(cam.shake, clamp(e.f * 0.4, 1, 5)); break;
+      case 'boom': FX.boom(e.x, e.y, e.r); sfx.boom(); cam.shake = Math.max(cam.shake, Math.abs(e.x - cam.x) < 900 ? 6 : 0); break;
       case 'spark': FX.sparks(e.x, e.y, 2, false); break;
       case 'kill': {
         FX.sparks(e.x, e.y, 16, false); sfx.kill();
         const mine = S.ids.includes(e.id) || S.ids.includes(e.by);
         if (mine) toast(e.by ? '💀 ' + nameOf(e.by) + ' hat ' + nameOf(e.id) + ' erwischt!' : '💀 ' + nameOf(e.id) + ' hat sich selbst erwischt!');
-        if (S.ids.includes(e.id)) cam.shake = Math.max(cam.shake, 12);
+        if (S.ids.includes(e.id)) cam.shake = Math.max(cam.shake, 5);
         break;
       }
       case 'fall': if (S.ids.includes(e.id)) { sfx.fall(); toast('💨 ' + nameOf(e.id) + ' ist abgestürzt – zurück zum Checkpoint!'); } break;
@@ -932,7 +932,18 @@
       const info = S.roster[p[0]];
       if (!info) continue;
       const s = toScreen(p[1], p[2] - 72);
-      if (s.x < -50 || s.x > W + 50 || s.y < -30 || s.y > H + 30) continue;
+      const c = toScreen(p[1], p[2]);
+      if (c.x < 0 || c.x > W || c.y < 0 || c.y > H) {      // außerhalb: Pfeil am Bildrand
+        const ex = clamp(c.x, 26, W - 26), ey = clamp(c.y, 70, H - 120), a = Math.atan2(c.y - ey, c.x - ex);
+        const col = S.cfg.characters[info.char].color;
+        g.save(); g.translate(ex, ey);
+        g.fillStyle = 'rgba(0,0,0,0.6)'; g.beginPath(); g.arc(0, 0, 17, 0, Math.PI * 2); g.fill();
+        g.fillStyle = col; g.beginPath(); g.arc(0, 0, 12, 0, Math.PI * 2); g.fill();
+        g.rotate(a); g.fillStyle = S.ids.includes(p[0]) ? '#ffcf33' : '#fff';
+        g.beginPath(); g.moveTo(25, 0); g.lineTo(15, -7); g.lineTo(15, 7); g.closePath(); g.fill();
+        g.restore();
+        continue;
+      }
       const me = S.ids.includes(p[0]);
       const tw = g.measureText(info.name).width + 10;
       g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(s.x - tw / 2, s.y - 13, tw, 17);
@@ -949,22 +960,27 @@
       cam.shake *= Math.pow(0.0009, dt);
       return base * cam.z;
     }
+    // Ruhige Kamera: eigene Figuren immer im Bild, andere nur, solange sie mit draufpassen.
+    // Tote (Respawn-Pause) bleiben noch kurz im Bild, damit nichts springt.
+    const vis = (p) => !(p[8] & 32) || (p[8] & 256);
+    const mine = players.filter((p) => S.ids.includes(p[0]) && vis(p));
+    const others = players.filter((p) => !S.ids.includes(p[0]) && vis(p));
+    const maxW = W / (base * 0.55) - 2 * 220, maxH = H / (base * 0.55) - 2 * 160;
     let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity;
-    const mine = players.filter((p) => S.ids.includes(p[0]) && !(p[8] & 32));
-    const others = players.filter((p) => !(p[8] & 32));
-    const use = (list) => { for (const p of list) { x1 = Math.min(x1, p[1]); x2 = Math.max(x2, p[1]); y1 = Math.min(y1, p[2] - 80); y2 = Math.max(y2, p[2] + 40); } };
-    use(others);
-    const maxW = W / (base * 0.5) - 300;
-    if (x2 - x1 > maxW && mine.length) { x1 = Infinity; x2 = -Infinity; y1 = Infinity; y2 = -Infinity; use(mine); }
+    const add = (p) => { x1 = Math.min(x1, p[1]); x2 = Math.max(x2, p[1]); y1 = Math.min(y1, p[2] - 60); y2 = Math.max(y2, p[2] + 30); };
+    const fits = (p) => Math.max(x2, p[1]) - Math.min(x1, p[1]) < maxW && Math.max(y2, p[2] + 30) - Math.min(y1, p[2] - 60) < maxH;
+    (mine.length ? mine : others).forEach(add);
+    if (mine.length) others.slice().sort((p, q) => Math.abs(p[1] - cam.x) - Math.abs(q[1] - cam.x)).forEach((p) => { if (fits(p)) add(p); });
     if (x1 === Infinity) { const st = S.curMap.start[0]; x1 = st[0] - 300; x2 = st[0] + 300; y1 = st[1] - 200; y2 = st[1] + 100; }
-    const pad = 260;
-    const bw = x2 - x1 + pad * 2, bh = y2 - y1 + pad * 2;
-    const tz = clamp(Math.min(W / (bw * base), H / (bh * base)), 0.5, 1.15);
-    const tx = (x1 + x2) / 2, ty = (y1 + y2) / 2;
+    const bw = x2 - x1 + 440, bh = y2 - y1 + 320;
+    let tz = clamp(Math.min(W / (bw * base), H / (bh * base)), 0.55, 1.0);
+    const tx = (x1 + x2) / 2 + 120, ty = (y1 + y2) / 2 - 30;      // etwas Blick nach vorn Richtung Ziel
     if (!cam.init) { cam.x = tx; cam.y = ty; cam.z = tz; cam.init = true; }
-    const k = 1 - Math.exp(-dt * 3.5);
-    cam.x = lerp(cam.x, tx, k); cam.y = lerp(cam.y, ty, k); cam.z = lerp(cam.z, tz, k * 0.7);
-    cam.shake *= Math.pow(0.0009, dt);
+    if (Math.abs(tz - cam.z) < 0.06) tz = cam.z;                  // kleine Zoom-Wackler ignorieren
+    cam.x = lerp(cam.x, tx, 1 - Math.exp(-dt * 3.0));
+    cam.y = lerp(cam.y, ty, 1 - Math.exp(-dt * 1.6));              // vertikal träger: Sprünge schaukeln das Bild nicht
+    cam.z = lerp(cam.z, tz, 1 - Math.exp(-dt * (tz < cam.z ? 2.0 : 0.8)));
+    cam.shake = Math.min(cam.shake, 8) * Math.pow(0.0005, dt);
     if (cam.shake < 0.3) cam.shake = 0;
     return base * cam.z;
   }

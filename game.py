@@ -282,11 +282,10 @@ class Game:
             bit = LEFT if r.charge_dir < 0 else RIGHT
             if held & bit:
                 r.charge = min(PHYS["charge_max"], r.charge + 1)
-                if not r.stun:
-                    if r.ang * r.charge_dir < PHYS["lean_max"]:      # weiter neigen …
-                        r.av = clamp(r.av + r.charge_dir * PHYS["rot_acc"], -PHYS["rot_max"], PHYS["rot_max"])
-                    elif r.av * r.charge_dir > 0:                    # … aber nicht umkippen
-                        r.av *= 0.3
+                if not r.stun:                           # neigt sich IMMER in die gedrückte Richtung
+                    tgt = r.charge_dir * min(PHYS["lean_max"], 0.12 + r.charge * PHYS["lean_rate"])
+                    r.ang += (tgt - r.ang) * PHYS["lean_snap"]
+                    r.av = 0.0
             else:
                 self.try_jump(r, r.charge_dir, r.charge)
                 r.charge_dir, r.charge = 0, 0
@@ -295,6 +294,9 @@ class Game:
                 if held & bit:
                     r.charge_dir, r.charge = d, 1
                     r.facing = d
+                    if not r.stun:                       # sofort in die neue Richtung neigen
+                        r.ang += (d * 0.12 - r.ang) * PHYS["lean_snap"]
+                        r.av = 0.0
                     break
                 if pressed & bit:                        # sehr kurz getippt
                     r.facing = d
@@ -327,13 +329,14 @@ class Game:
     def jump(self, r, d, charge):
         """Sprung entlang der Körperachse: aufrecht = hoch, schräg = weit, fast liegend = flach und schnell."""
         mult = ITEMS["boots"]["jump_mult"] if r.boots else 1.0
-        up_x, up_y = math.sin(r.ang), -math.cos(r.ang)
-        if up_y > -0.15:                                 # liegt auf der Seite/Kopf: nur ein kleiner Schubs
-            up_x, up_y = up_x * 0.6, -0.5
+        # Der Sprung geht immer in die gedrückte Richtung – Neigung bestimmt nur, wie flach/weit
+        lean = clamp(r.ang * d, 0.0, PHYS["lean_max"])
+        up_x, up_y = d * math.sin(lean), -math.cos(lean)
         p = PHYS["jump_power"] * mult
-        r.vx = r.vx * 0.35 + up_x * p + d * PHYS["jump_side"]
+        keep = r.vx * 0.35 if r.vx * d > 0 else 0.0      # alter Schwung gegen die Richtung zählt nicht
+        r.vx = keep + up_x * p + d * PHYS["jump_side"]
         r.vy = min(r.vy, 0) * 0.3 + up_y * p
-        r.av = r.av * 0.05 + d * PHYS["jump_spin"] * (0.6 + 0.8 * self.rng.random())
+        r.ang, r.av = d * lean, d * PHYS["jump_spin"]
         r.facing = d
         r.contact = 99
         r.mover = None
@@ -364,9 +367,9 @@ class Game:
             self.collide(r, prev_y)
         if r.contact == 0:
             r.vx *= PHYS["ground_friction"]
-            if not (r.charge_dir and r.alive):          # beim Halten nicht gegen das Drehen arbeiten
-                r.av *= PHYS["ang_drag_ground"]
-                r.av -= math.sin(r.ang) * PHYS["upright_spring"]       # wackelt sich wieder auf
+            if not (r.charge_dir and r.alive):          # beim Halten nicht gegen das Neigen arbeiten
+                r.av *= 0.5                              # am Boden ruhig wieder aufrichten, ohne Überschwingen
+                r.ang -= r.ang * PHYS["upright_rate"]
         else:
             r.vx *= PHYS["air_drag"]
             r.av *= PHYS["ang_drag_air"]
@@ -406,7 +409,7 @@ class Game:
             rvx -= (1 + e) * vn * nx
             rvy -= (1 + e) * vn * ny
             # Aufprall dreht den Körper etwas (Ragdoll)
-            r.av += (rvx * ny - rvy * nx) * 0.004
+            r.av += (rvx * ny - rvy * nx) * 0.001
         r.vx, r.vy = rvx + pvel[0], rvy + pvel[1]
         if ny < -0.45:                                  # Boden (Normale zeigt nach oben)
             r.contact = 0
@@ -730,4 +733,4 @@ class Brain:
         if abs(gx - r.x) < 160:
             c = min(c, 0.45)
         # Halten dreht die Figur: kurz = steil nach oben, länger = flach und weit (über ~20 Ticks kippt sie zu sehr)
-        self.hold = max(1, int(2 + c * 16 - r.ang * self.dir * 12))
+        self.hold = max(1, int(1 + c * 17))

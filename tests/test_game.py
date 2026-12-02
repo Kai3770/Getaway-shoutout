@@ -497,3 +497,31 @@ def test_explosion_core_kills_even_owner():
     p = Gm.Projectile(1, "rocket", a.x + 20, a.y, 0, 0, a.id, 10, boom=dict(r=120, knock=17.0))
     g.explode(p)
     assert not a.alive and a.ko
+
+
+def test_press_right_always_goes_right_even_when_tilted_left():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    a.ang, a.vx = -0.8, -4.0                         # liegt noch schief nach links und rutscht nach links
+    g.set_input(a.id, RIGHT, RIGHT)
+    g.tick()
+    assert a.ang > -0.6                              # neigt sich sofort Richtung rechts
+    settle(g, 6)
+    assert a.ang > 0
+    g.set_input(a.id, 0, 0)
+    g.tick()
+    assert a.vx > 3 and a.facing == 1
+
+
+def test_landing_does_not_flip_direction():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    hold_and_release(g, a, RIGHT, 14)
+    for _ in range(200):
+        g.tick()
+        if a.contact == 0:
+            break
+    settle(g, 30)
+    assert a.ang >= -0.05 and a.facing == 1

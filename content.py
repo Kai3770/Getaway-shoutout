@@ -14,7 +14,7 @@ PHYS = dict(
     ang_drag_air=0.94, ang_drag_ground=0.8, upright_spring=0.06,
     # Steuerung wie im Original: Sprungtaste HALTEN dreht die Figur in diese Richtung,
     # LOSLASSEN springt – und zwar dorthin, wohin der Körper gerade zeigt.
-    rot_acc=0.0045, rot_max=0.085, lean_max=0.95, jump_power=14.0, jump_side=2.4, jump_spin=0.006,
+    lean_rate=0.042, lean_snap=0.35, upright_rate=0.12, lean_max=0.95, jump_power=14.0, jump_side=2.4, jump_spin=0.006,
     charge_max=36, coyote=5, jump_buffer=8, stun=26, respawn_ticks=50, respawn_invuln=70, max_speed=34.0,
     ko_ticks=75,           # so lange fliegt eine erschossene Figur als Ragdoll, dann Respawn am Checkpoint
 )
