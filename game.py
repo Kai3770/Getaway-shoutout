@@ -283,7 +283,10 @@ class Game:
             if held & bit:
                 r.charge = min(PHYS["charge_max"], r.charge + 1)
                 if not r.stun:
-                    r.av = clamp(r.av + r.charge_dir * PHYS["rot_acc"], -PHYS["rot_max"], PHYS["rot_max"])
+                    if r.ang * r.charge_dir < PHYS["lean_max"]:      # weiter neigen …
+                        r.av = clamp(r.av + r.charge_dir * PHYS["rot_acc"], -PHYS["rot_max"], PHYS["rot_max"])
+                    elif r.av * r.charge_dir > 0:                    # … aber nicht umkippen
+                        r.av *= 0.3
             else:
                 self.try_jump(r, r.charge_dir, r.charge)
                 r.charge_dir, r.charge = 0, 0
@@ -330,7 +333,7 @@ class Game:
         p = PHYS["jump_power"] * mult
         r.vx = r.vx * 0.35 + up_x * p + d * PHYS["jump_side"]
         r.vy = min(r.vy, 0) * 0.3 + up_y * p
-        r.av = r.av * 0.12 + d * PHYS["jump_spin"] * (0.6 + 0.8 * self.rng.random())
+        r.av = r.av * 0.05 + d * PHYS["jump_spin"] * (0.6 + 0.8 * self.rng.random())
         r.facing = d
         r.contact = 99
         r.mover = None
@@ -488,7 +491,7 @@ class Game:
         k = 0.15 if r.shield else 1.0
         r.vx += ix * k
         r.vy += iy * k
-        r.av += (self.rng.random() - 0.5) * 0.5 * k + (ix * 0.01)
+        r.av += (self.rng.random() - 0.5) * 0.25 * k + (ix * 0.006)
         r.contact = 99
         r.mover = None
         r.charge_dir, r.charge, r.buffer = 0, 0, None

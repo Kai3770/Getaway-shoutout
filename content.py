@@ -11,10 +11,10 @@ BODY_R = 22                    # Kollisionsradius einer Figur
 
 PHYS = dict(
     gravity=0.6, max_fall=22.0, air_drag=0.995, ground_friction=0.86, restitution=0.22,
-    ang_drag_air=0.995, ang_drag_ground=0.8, upright_spring=0.045,
+    ang_drag_air=0.94, ang_drag_ground=0.8, upright_spring=0.06,
     # Steuerung wie im Original: Sprungtaste HALTEN dreht die Figur in diese Richtung,
     # LOSLASSEN springt – und zwar dorthin, wohin der Körper gerade zeigt.
-    rot_acc=0.0045, rot_max=0.085, jump_power=14.0, jump_side=2.4, jump_spin=0.012,
+    rot_acc=0.0045, rot_max=0.085, lean_max=0.95, jump_power=14.0, jump_side=2.4, jump_spin=0.006,
     charge_max=36, coyote=5, jump_buffer=8, stun=26, respawn_ticks=50, respawn_invuln=70, max_speed=34.0,
     ko_ticks=75,           # so lange fliegt eine erschossene Figur als Ragdoll, dann Respawn am Checkpoint
 )
