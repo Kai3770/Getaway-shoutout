@@ -84,7 +84,7 @@ class Profiles:
         if not isinstance(p, dict) or not isinstance(p.get("name"), str) or not isinstance(p.get("token"), str):
             return None
         out = dict(name=p["name"], token=p["token"], coins=C.COINS["start"], unlocked=list(C.START_CHARACTERS),
-                   char=C.START_CHARACTERS[0], stats=dict(matches=0, match_wins=0, rounds_won=0))
+                   char=C.START_CHARACTERS[0], stats=dict(matches=0, match_wins=0, rounds_won=0, kills=0))
         if isinstance(p.get("coins"), int) and not isinstance(p.get("coins"), bool) and p["coins"] >= 0:
             out["coins"] = p["coins"]
         if isinstance(p.get("unlocked"), list):
@@ -505,6 +505,11 @@ def reward(g, events, out):
                                rounds_won=1 if won else 0)
                 touched.add(sid)
             for sid in touched:
+                out.append(("profiles", [PROFILES.get(n) for n in LOBBY.clients.get(sid, [])], sid))
+        elif e["k"] == "kill" and e.get("by"):
+            sid, name = LOBBY.human_name(e["by"])
+            if name:
+                PROFILES.award(name, C.COINS["kill"], kills=1)
                 out.append(("profiles", [PROFILES.get(n) for n in LOBBY.clients.get(sid, [])], sid))
         elif e["k"] == "match_end":
             for rid in g.order:

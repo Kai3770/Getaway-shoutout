@@ -86,6 +86,7 @@
     pickup() { tone(660, 990, 0.08, 'square', 0.1); tone(990, 1320, 0.1, 'square', 0.08, 0.07); },
     beep(hi) { tone(hi ? 880 : 440, hi ? 880 : 440, hi ? 0.35 : 0.15, 'square', 0.12); },
     win() { [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.2, 'square', 0.1, i * 0.12)); },
+    kill() { tone(180, 40, 0.45, 'sawtooth', 0.12); noise(0.25, 0.3, 300, 0.8); },
     power() { tone(300, 1200, 0.3, 'sine', 0.12); },
   };
 
@@ -377,6 +378,13 @@
       case 'hit': FX.sparks(e.x, e.y, e.f, e.shield); sfx.hit(e.f); if (S.ids.includes(e.id)) cam.shake = Math.max(cam.shake, clamp(e.f, 3, 14)); break;
       case 'boom': FX.boom(e.x, e.y, e.r); sfx.boom(); cam.shake = Math.max(cam.shake, 14); break;
       case 'spark': FX.sparks(e.x, e.y, 2, false); break;
+      case 'kill': {
+        FX.sparks(e.x, e.y, 16, false); sfx.kill();
+        const mine = S.ids.includes(e.id) || S.ids.includes(e.by);
+        if (mine) toast(e.by ? '💀 ' + nameOf(e.by) + ' hat ' + nameOf(e.id) + ' erwischt!' : '💀 ' + nameOf(e.id) + ' hat sich selbst erwischt!');
+        if (S.ids.includes(e.id)) cam.shake = Math.max(cam.shake, 12);
+        break;
+      }
       case 'fall': if (S.ids.includes(e.id)) { sfx.fall(); toast('💨 ' + nameOf(e.id) + ' ist abgestürzt – zurück zum Checkpoint!'); } break;
       case 'pickup': if (S.ids.includes(e.id)) { sfx.pickup(); toast('📦 ' + nameOf(e.id) + ': ' + S.cfg.items[e.item].name); } break;
       case 'power': sfx.power(); break;
@@ -407,7 +415,7 @@
     const body = $('res-rows');
     body.textContent = '';
     d.rows.forEach((r, i) => body.append(el('tr', { class: r.won ? 'win' : null }, el('td', null, (i + 1) + '.'),
-      el('td', null, el('div', { class: 'who' }, avatar(r.char, 14), r.name + (r.bot ? ' 🤖' : ''))), el('td', null, '★'.repeat(r.wins) || '–'))));
+      el('td', null, el('div', { class: 'who' }, avatar(r.char, 14), r.name + (r.bot ? ' 🤖' : ''))), el('td', null, '★'.repeat(r.wins) || '–'), el('td', null, String(r.kills || 0)))));
     $('res-coins').textContent = S.profiles.filter(Boolean).map((p) => p.name + ': 🪙 ' + p.coins).join(' · ');
     $('res-lobby').classList.toggle('hidden', !(S.lobby && S.lobby.host === S.sid));
     S.resultsUntil = performance.now() + 15000;
@@ -545,7 +553,8 @@
   const wob = {};
   function drawRunner(g, p, now) {
     const [id, x, y, ang, facing, charge, item, , flags, , vx, vy] = p;
-    if (flags & 32) return;
+    const ko = flags & 256;                    // erschossen: fliegt noch als Ragdoll durchs Bild
+    if (flags & 32 && !ko) return;
     const info = S.roster[id];
     if (!info) return;
     const w = wob[id] || (wob[id] = { a: 0, av: 0, b: 0, bv: 0 });
@@ -561,11 +570,13 @@
     g.save();
     g.translate(x, y);
     if (flags & 8) g.globalAlpha = 0.5 + 0.4 * Math.sin(now * 0.03);
+    if (ko) g.globalAlpha = 0.8;
     g.rotate(ang);
-    const sq = charge ? Math.abs(charge) / S.cfg.charge_max : 0;
-    drawRunnerBody(g, info.char, now, facing, charge, item, w.a + 0.6, w.b, sq, { stun: flags & 1 });
+    drawRunnerBody(g, info.char, now, facing, charge, ko ? null : item, ko ? Math.sin(now * 0.03) * 1.5 : w.a + 0.6,
+      ko ? Math.cos(now * 0.025) : w.b, 0, { stun: (flags & 1) || ko });
     g.restore();
     g.globalAlpha = 1;
+    if (ko) return;
     if (flags & 2) {          // Schild
       g.strokeStyle = 'rgba(125,211,252,0.9)'; g.lineWidth = 3; g.fillStyle = 'rgba(125,211,252,0.18)';
       g.beginPath(); g.arc(x, y - 6, 40 + Math.sin(now * 0.01) * 2, 0, Math.PI * 2); g.fill(); g.stroke();
@@ -587,13 +598,12 @@
       g.fillStyle = '#ffe27a'; g.font = 'bold 14px sans-serif';
       for (let i = 0; i < 3; i++) { const a = now * 0.008 + i * 2.1; g.fillText('★', x + Math.cos(a) * 20 - 6, y - 56 + Math.sin(a) * 5); }
     }
-    if (charge) {             // Sprung-Ladeanzeige
-      const c = Math.abs(charge) / S.cfg.charge_max, d = Math.sign(charge);
-      g.save(); g.translate(x, y - 62);
-      g.fillStyle = 'rgba(0,0,0,0.55)'; rr(g, -26, -5, 52, 10, 5); g.fill();
-      g.fillStyle = c > 0.85 ? '#ff5d73' : '#ffcf33'; rr(g, -24, -3, 48 * c, 6, 3); g.fill();
-      g.fillStyle = '#fff'; g.beginPath(); g.moveTo(d * 36, 0); g.lineTo(d * 28, -7); g.lineTo(d * 28, 7); g.closePath(); g.fill();
-      g.restore();
+    if (charge && S.ids.includes(id) && (flags & 16)) {   // Sprungrichtung (folgt der Körperneigung)
+      const ux = Math.sin(ang), uy = -Math.cos(ang), len = 46 + Math.min(1, Math.abs(charge) / 20) * 24;
+      g.save(); g.translate(x + ux * 30, y + uy * 30); g.rotate(Math.atan2(uy, ux));
+      g.globalAlpha = 0.75; g.fillStyle = '#ffcf33';
+      g.fillRect(0, -3, len - 12, 6); g.beginPath(); g.moveTo(len, 0); g.lineTo(len - 14, -9); g.lineTo(len - 14, 9); g.closePath(); g.fill();
+      g.restore(); g.globalAlpha = 1;
     }
     if (Math.hypot(vx, vy) > 16) FX.trail(x, y, '#ffffff');
   }

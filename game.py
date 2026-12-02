@@ -75,6 +75,7 @@ class Runner:
         self.brain = None
         self.connected = True
         self.wins = 0
+        self.kills = 0
         self.reset((0.0, 0.0))
 
     def reset(self, pos):
@@ -97,6 +98,7 @@ class Runner:
         self.antigrav = 0
         self.jetpack = 0
         self.dead = 0
+        self.ko = 0                         # erschossen: Ragdoll fliegt noch, dann Respawn
         self.invuln = 0
         self.checkpoint = 0
         self.held = 0
@@ -252,6 +254,9 @@ class Game:
     def step_runner(self, r):
         if r.dead:
             r.dead -= 1
+            if r.ko:                                     # Ragdoll-Flug nach einem Treffer
+                r.ko -= 1
+                self.physics(r)
             if r.dead == 0:
                 self.respawn(r)
             return
@@ -271,12 +276,14 @@ class Game:
             r.antigrav -= 1
         if r.jetpack:
             r.jetpack -= 1
-        # Sprung laden: Richtung halten, beim Loslassen springen
+        # Wie im Original: Taste halten = Figur dreht sich in diese Richtung, loslassen = Sprung
         dirs = {LEFT: -1, RIGHT: 1}
         if r.charge_dir:
             bit = LEFT if r.charge_dir < 0 else RIGHT
             if held & bit:
                 r.charge = min(PHYS["charge_max"], r.charge + 1)
+                if not r.stun:
+                    r.av = clamp(r.av + r.charge_dir * PHYS["rot_acc"], -PHYS["rot_max"], PHYS["rot_max"])
             else:
                 self.try_jump(r, r.charge_dir, r.charge)
                 r.charge_dir, r.charge = 0, 0
@@ -284,8 +291,10 @@ class Game:
             for bit, d in dirs.items():
                 if held & bit:
                     r.charge_dir, r.charge = d, 1
+                    r.facing = d
                     break
                 if pressed & bit:                        # sehr kurz getippt
+                    r.facing = d
                     self.try_jump(r, d, 0)
                     break
         if r.buffer:
@@ -313,20 +322,19 @@ class Game:
             r.buffer = (d, charge, PHYS["jump_buffer"])
 
     def jump(self, r, d, charge):
-        c = clamp(max(charge, 5) / PHYS["charge_max"], 0.0, 1.0)
+        """Sprung entlang der Körperachse: aufrecht = hoch, schräg = weit, fast liegend = flach und schnell."""
         mult = ITEMS["boots"]["jump_mult"] if r.boots else 1.0
-        jx = d * lerp(*PHYS["jump_vx"], c) * mult
-        jy = -lerp(*PHYS["jump_vy"], c) * mult
-        # Der Körper kippt den Sprung mit – je schiefer die Figur liegt, desto chaotischer
-        tilt = r.ang * PHYS["jump_tilt"]
-        ct, st = math.cos(tilt), math.sin(tilt)
-        jx, jy = jx * ct - jy * st, jx * st + jy * ct
-        r.vx = r.vx * 0.3 + jx
-        r.vy = jy
-        r.av += d * lerp(*PHYS["jump_spin"], c) * (0.7 + 0.6 * self.rng.random())
+        up_x, up_y = math.sin(r.ang), -math.cos(r.ang)
+        if up_y > -0.15:                                 # liegt auf der Seite/Kopf: nur ein kleiner Schubs
+            up_x, up_y = up_x * 0.6, -0.5
+        p = PHYS["jump_power"] * mult
+        r.vx = r.vx * 0.35 + up_x * p + d * PHYS["jump_side"]
+        r.vy = min(r.vy, 0) * 0.3 + up_y * p
+        r.av = r.av * 0.12 + d * PHYS["jump_spin"] * (0.6 + 0.8 * self.rng.random())
         r.facing = d
         r.contact = 99
         r.mover = None
+        c = clamp(charge / PHYS["charge_max"], 0.0, 1.0)
         self.emit("jump", id=r.id, c=round(c, 2))
 
     def physics(self, r):
@@ -353,8 +361,9 @@ class Game:
             self.collide(r, prev_y)
         if r.contact == 0:
             r.vx *= PHYS["ground_friction"]
-            r.av *= PHYS["ang_drag_ground"]
-            r.av -= math.sin(r.ang) * PHYS["upright_spring"]           # wackelt sich wieder auf
+            if not (r.charge_dir and r.alive):          # beim Halten nicht gegen das Drehen arbeiten
+                r.av *= PHYS["ang_drag_ground"]
+                r.av -= math.sin(r.ang) * PHYS["upright_spring"]       # wackelt sich wieder auf
         else:
             r.vx *= PHYS["air_drag"]
             r.av *= PHYS["ang_drag_air"]
@@ -412,6 +421,7 @@ class Game:
         return math.hypot(r.x - (g["x"] + g["w"] / 2), r.y - (g["y"] + g["h"] / 2))
 
     def fall(self, r):
+        r.ko = 0
         r.dead = PHYS["respawn_ticks"]
         r.item, r.ammo = None, 0
         r.charge_dir, r.charge, r.buffer = 0, 0, None
@@ -470,8 +480,9 @@ class Game:
         if r.ammo <= 0:
             r.give(None)
 
-    def push(self, r, ix, iy, stun=None, by=None):
-        """Treffer: Rückstoß + Drall + kurz betäubt. Schild schluckt das meiste."""
+    def push(self, r, ix, iy, stun=None, by=None, lethal=False):
+        """Treffer: Rückstoß + Drall. Tödliche Treffer erledigen die Figur (Ragdoll, dann Respawn am Checkpoint).
+        Der Schild fängt Kugeln ab und schluckt den Großteil des Rückstoßes."""
         if not r.alive or r.invuln:
             return False
         k = 0.15 if r.shield else 1.0
@@ -480,12 +491,25 @@ class Game:
         r.av += (self.rng.random() - 0.5) * 0.5 * k + (ix * 0.01)
         r.contact = 99
         r.mover = None
-        r.stun = max(r.stun, int((stun or PHYS["stun"]) * k))
-        r.charge_dir, r.charge = 0, 0
+        r.charge_dir, r.charge, r.buffer = 0, 0, None
         r.last_hit_by = by
         self.emit("hit", id=r.id, by=by, x=round(r.x), y=round(r.y), f=round(math.hypot(ix, iy) * k, 1),
                   shield=bool(r.shield))
+        if lethal and not r.shield:
+            self.kill(r, by)
+        else:
+            r.stun = max(r.stun, int((stun or PHYS["stun"]) * k))
         return True
+
+    def kill(self, r, by):
+        r.dead = r.ko = PHYS["ko_ticks"]
+        r.item, r.ammo, r.stun = None, 0, 0
+        r.av += (self.rng.random() - 0.5) * 0.6
+        r.vy = min(r.vy, 0) - 3
+        killer = self.runners.get(by) if by != r.id else None
+        if killer:
+            killer.kills += 1
+        self.emit("kill", id=r.id, by=killer.id if killer else None, x=round(r.x), y=round(r.y))
 
     def explode(self, p):
         bm = p.boom
@@ -500,7 +524,7 @@ class Game:
                 dx, dy, d = 0.0, -1.0, 1.0
             nx, ny = dx / d, dy / d - 0.6                # Explosionen schleudern immer etwas nach oben
             n = math.hypot(nx, ny)
-            self.push(r, nx / n * f, ny / n * f, stun=34, by=p.owner)
+            self.push(r, nx / n * f, ny / n * f, stun=34, by=p.owner, lethal=d < bm["r"] * 0.7)
 
     def step_projectiles(self):
         segs = self.static_segs + self.mover_segs
@@ -554,7 +578,7 @@ class Game:
                 continue
             if hit_r is not None and p.pierce:          # Laser geht durch Figuren hindurch
                 sp = math.hypot(p.vx, p.vy) or 1
-                self.push(hit_r, p.vx / sp * p.knock, p.vy / sp * p.knock - p.knock * 0.3, by=p.owner)
+                self.push(hit_r, p.vx / sp * p.knock, p.vy / sp * p.knock - p.knock * 0.3, by=p.owner, lethal=True)
                 p.hit.add(hit_r.id)
                 p.x, p.y = p2
                 if p.life <= 0:
@@ -566,7 +590,7 @@ class Game:
                 self.explode(p)
             elif hit_r is not None:
                 sp = math.hypot(p.vx, p.vy) or 1
-                self.push(hit_r, p.vx / sp * p.knock, p.vy / sp * p.knock - p.knock * 0.3, by=p.owner)
+                self.push(hit_r, p.vx / sp * p.knock, p.vy / sp * p.knock - p.knock * 0.3, by=p.owner, lethal=True)
             else:
                 self.emit("spark", x=round(p.x), y=round(p.y))
 
@@ -609,7 +633,7 @@ class Game:
     def results(self):
         rows = sorted(self.runners.values(), key=lambda r: -r.wins)
         return dict(winner=self.match_winner, rounds=self.round,
-                    rows=[dict(id=r.id, name=r.name, char=r.char, bot=bool(r.bot), wins=r.wins,
+                    rows=[dict(id=r.id, name=r.name, char=r.char, bot=bool(r.bot), wins=r.wins, kills=r.kills,
                                won=r.id == self.match_winner) for r in rows])
 
     # -- Netz-Darstellung ------------------------------------------------------------------
@@ -619,7 +643,7 @@ class Game:
             r = self.runners[rid]
             flags = ((1 if r.stun else 0) | (2 if r.shield else 0) | (4 if r.boots else 0) | (8 if r.invuln else 0)
                      | (16 if r.contact <= 1 else 0) | (32 if r.dead else 0) | (64 if r.antigrav else 0)
-                     | (128 if r.jetpack else 0))
+                     | (128 if r.jetpack else 0) | (256 if r.ko else 0))
             ps.append([r.id, round(r.x, 1), round(r.y, 1), round(r.ang, 3), r.facing, r.charge * r.charge_dir,
                        r.item or "", r.ammo, flags, r.wins, round(r.vx, 1), round(r.vy, 1)])
         prs = [[p.id, p.kind, round(p.x, 1), round(p.y, 1), round(p.vx, 1), round(p.vy, 1), p.fuse] for p in self.projectiles]
@@ -679,6 +703,8 @@ class Brain:
             return
         if r.contact > PHYS["coyote"] or r.stun:
             return
+        if abs(r.ang) > 0.4 and self.rng.random() < 0.85:   # erst wieder aufrichten lassen
+            return
         d = g.goal_dist(r)
         if self.best is None or d < self.best - 30:
             self.best, self.stuck = d, 0
@@ -689,8 +715,8 @@ class Brain:
         self.dir = 1 if gx > r.x else -1
         lo, hi = self.cfg["charge"]
         c = self.rng.uniform(lo, hi)
-        if gl["y"] + gl["h"] < r.y - 120:
-            c = max(c, 0.75)                         # Ziel liegt höher: kräftiger springen
+        if gl["y"] + gl["h"] < r.y - 120 and self.rng.random() < 0.5:
+            c = min(c, 0.5)                          # Ziel liegt höher: steiler springen
         if self.stuck > 3:                            # festgefahren: meist mit voller Kraft, manchmal anders
             c = self.rng.uniform(0.85, 1.0) if self.rng.random() < 0.7 else self.rng.uniform(0.2, 0.8)
             if self.rng.random() < 0.3:
@@ -700,4 +726,5 @@ class Brain:
                 self.best = None
         if abs(gx - r.x) < 160:
             c = min(c, 0.45)
-        self.hold = max(1, int(c * PHYS["charge_max"]))
+        # Halten dreht die Figur: kurz = steil nach oben, länger = flach und weit (über ~20 Ticks kippt sie zu sehr)
+        self.hold = max(1, int(2 + c * 16 - r.ang * self.dir * 12))

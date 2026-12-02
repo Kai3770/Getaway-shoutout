@@ -434,3 +434,66 @@ def test_all_maps_have_eight_starts_and_valid_goal():
     for mid, m in C.MAPS.items():
         assert len(m["start"]) >= 8, mid
         assert m["bounds"][0] < m["goal"]["x"] < m["bounds"][1], mid
+
+
+# --- Steuerung wie im Original & tödliche Waffen ---------------------------------------
+def test_holding_rotates_body_and_jump_follows_tilt():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    g.set_input(a.id, RIGHT, RIGHT)
+    settle(g, 14)
+    assert a.ang > 0.2 and a.contact <= 1            # hält: Figur kippt nach rechts, steht noch
+    g.set_input(a.id, 0, 0)
+    g.tick()
+    assert a.vy < -5 and a.vx > 4                    # loslassen: Sprung schräg nach rechts oben
+    stand(g, a, 200)
+    g.set_input(a.id, LEFT, LEFT)
+    settle(g, 14)
+    assert a.ang < -0.2
+
+
+def test_bullet_kills_then_respawn_at_checkpoint():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    stand(g, b, 420)
+    a.facing, a.ang = 1, 0.0
+    a.give("pistol")
+    b.give("shotgun")
+    g.set_input(a.id, 0, ACTION)
+    kills = []
+    for _ in range(20):
+        g.tick()
+        kills += [e for e in g.events if e["k"] == "kill"]
+        g.events = []
+    assert kills and kills[0]["id"] == b.id and kills[0]["by"] == a.id
+    assert not b.alive and b.ko and b.item is None and a.kills == 1
+    snap = g.snapshot()
+    flags = [p for p in snap["p"] if p[0] == b.id][0][8]
+    assert flags & 32 and flags & 256                # tot, aber als Ragdoll sichtbar
+    settle(g, C.PHYS["ko_ticks"] + 2)
+    cx = g.map["checkpoints"][b.checkpoint][0]
+    assert b.alive and abs(b.x - cx) < 40 and b.invuln
+
+
+def test_shield_blocks_kill():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    stand(g, b, 420)
+    a.facing, a.ang = 1, 0.0
+    a.give("sniper")
+    b.shield = 300
+    g.set_input(a.id, 0, ACTION)
+    settle(g, 15)
+    assert b.alive and b.last_hit_by == a.id
+
+
+def test_explosion_core_kills_even_owner():
+    g, (a, b) = make()
+    go(g)
+    stand(g, a, 200)
+    p = Gm.Projectile(1, "rocket", a.x + 20, a.y, 0, 0, a.id, 10, boom=dict(r=120, knock=17.0))
+    g.explode(p)
+    assert not a.alive and a.ko

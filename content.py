@@ -12,8 +12,11 @@ BODY_R = 22                    # Kollisionsradius einer Figur
 PHYS = dict(
     gravity=0.6, max_fall=22.0, air_drag=0.995, ground_friction=0.86, restitution=0.22,
     ang_drag_air=0.995, ang_drag_ground=0.8, upright_spring=0.045,
-    charge_max=36, jump_vx=(3.2, 7.2), jump_vy=(8.0, 14.5), jump_spin=(0.1, 0.24), jump_tilt=0.5,
-    coyote=5, jump_buffer=8, stun=26, respawn_ticks=50, respawn_invuln=70, max_speed=34.0,
+    # Steuerung wie im Original: Sprungtaste HALTEN dreht die Figur in diese Richtung,
+    # LOSLASSEN springt – und zwar dorthin, wohin der Körper gerade zeigt.
+    rot_acc=0.0045, rot_max=0.085, jump_power=14.0, jump_side=2.4, jump_spin=0.012,
+    charge_max=36, coyote=5, jump_buffer=8, stun=26, respawn_ticks=50, respawn_invuln=70, max_speed=34.0,
+    ko_ticks=75,           # so lange fliegt eine erschossene Figur als Ragdoll, dann Respawn am Checkpoint
 )
 
 # --------------------------------------------------------------------------- #
@@ -65,7 +68,7 @@ CHARACTERS = {
 }
 START_CHARACTERS = ["gauner", "polizist"]
 
-COINS = dict(round_win=50, match_win=150, per_round=10, start=200)
+COINS = dict(round_win=50, match_win=150, per_round=10, kill=5, start=200)
 
 
 def R(x1, y1, x2, y2):
@@ -223,6 +226,9 @@ MAP_STRETCH = 1.6
 for _m in MAPS.values():
     _fill_starts(_m)
     _stretch(_m, MAP_STRETCH)
+    # Wand am Startende (wie im Original): rückwärts kann man nicht aus der Map fallen
+    _b0 = _m["bounds"][0]
+    _m["solid"].append(R(_b0 - 120, -1500, _b0, 1500))
 
 BOT_NAMES = ["Flitzer", "Wackel-Willi", "Hüpf-Hanna", "Turbo-Toni", "Zappel-Zoe", "Kipp-Klaus", "Purzel-Paul", "Schleuder-Susi"]
 DIFFICULTY = {
