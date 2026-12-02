@@ -82,20 +82,23 @@ def test_runners_stand_on_ground_and_wobble_upright():
     assert abs(a.ang) < 0.3                          # richtet sich wieder auf
 
 
-def test_longer_charge_jumps_farther():
-    def dist(ticks):
+def test_tilted_body_jumps_farther_than_upright():
+    """Wie im Original: der Sprung geht dorthin, wohin der Körper zeigt."""
+    def dist(ang):
         g, (a, b) = make()
         go(g)
         stand(g, a, 200)
+        a.ang = ang
         x0 = a.x
-        hold_and_release(g, a, RIGHT, ticks)
+        g.set_input(a.id, 0, RIGHT)
+        g.tick()
+        g.set_input(a.id, 0, 0)
         for _ in range(200):
             g.tick()
-            if a.contact == 0 and a.vy == 0:
+            if a.contact == 0:
                 break
         return a.x - x0
-    short, long_ = dist(3), dist(34)
-    assert long_ > short * 1.6 > 0
+    assert dist(0.6) > dist(0.0) * 1.8 > 0
 
 
 def test_tap_jump_and_no_double_jump_in_air():
@@ -437,20 +440,28 @@ def test_all_maps_have_eight_starts_and_valid_goal():
 
 
 # --- Steuerung wie im Original & tödliche Waffen ---------------------------------------
-def test_holding_rotates_body_and_jump_follows_tilt():
+def test_press_jumps_at_once_and_holding_rotates():
     g, (a, b) = make()
     go(g)
     stand(g, a, 200)
     g.set_input(a.id, RIGHT, RIGHT)
-    settle(g, 14)
-    assert a.ang > 0.2 and a.contact <= 1            # hält: Figur kippt nach rechts, steht noch
-    g.set_input(a.id, 0, 0)
     g.tick()
-    assert a.vy < -5 and a.vx > 4                    # loslassen: Sprung schräg nach rechts oben
-    stand(g, a, 200)
+    assert a.vy < -8 and a.contact > 1               # drücken: sofort abgesprungen
+    settle(g, 20)
+    assert a.ang > 0.5                               # halten: dreht in der Luft nach rechts
     g.set_input(a.id, LEFT, LEFT)
-    settle(g, 14)
-    assert a.ang < -0.2
+    av = a.av
+    settle(g, 10)
+    assert a.av < av                                 # andere Taste: dreht zurück, kein Doppelsprung
+    g.set_input(a.id, 0, 0)
+    for _ in range(200):
+        g.tick()
+        if a.contact == 0:
+            break
+    a.ang, a.av = 0.7, 0.0
+    g.set_input(a.id, 0, RIGHT)
+    g.tick()
+    assert a.vx > 8 and a.vy < -5                    # gekippt: flach und weit nach rechts
 
 
 def test_bullet_kills_then_respawn_at_checkpoint():

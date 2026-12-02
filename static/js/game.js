@@ -598,13 +598,6 @@
       g.fillStyle = '#ffe27a'; g.font = 'bold 14px sans-serif';
       for (let i = 0; i < 3; i++) { const a = now * 0.008 + i * 2.1; g.fillText('★', x + Math.cos(a) * 20 - 6, y - 56 + Math.sin(a) * 5); }
     }
-    if (charge && S.ids.includes(id) && (flags & 16)) {   // Sprungrichtung (folgt der Körperneigung)
-      const ux = Math.sin(ang), uy = -Math.cos(ang), len = 46 + Math.min(1, Math.abs(charge) / 20) * 24;
-      g.save(); g.translate(x + ux * 30, y + uy * 30); g.rotate(Math.atan2(uy, ux));
-      g.globalAlpha = 0.75; g.fillStyle = '#ffcf33';
-      g.fillRect(0, -3, len - 12, 6); g.beginPath(); g.moveTo(len, 0); g.lineTo(len - 14, -9); g.lineTo(len - 14, 9); g.closePath(); g.fill();
-      g.restore(); g.globalAlpha = 1;
-    }
     if (Math.hypot(vx, vy) > 16) FX.trail(x, y, '#ffffff');
   }
 
