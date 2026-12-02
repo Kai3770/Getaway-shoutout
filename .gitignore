@@ -1,0 +1,6 @@
+profiles.json
+profiles.json.tmp*
+*.defekt-*
+__pycache__/
+*.pyc
+.venv/

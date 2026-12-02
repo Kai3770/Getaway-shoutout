@@ -1,0 +1,162 @@
+# -*- coding: utf-8 -*-
+"""Spielinhalte von Fluchtfieber: Charaktere, Waffen, Power-ups und Maps.
+
+Einheiten: Pixel und Ticks (60 pro Sekunde). y wächst nach unten.
+Maps bestehen aus festen Polygonen (solid), durchspringbaren Plattformen (soft: x1, x2, y),
+bewegten Plattformen (movers), Startpunkten, Checkpoints, Item-Kisten und dem Fluchtfahrzeug (goal).
+"""
+
+TICK_RATE = 60
+BODY_R = 22                    # Kollisionsradius einer Figur
+
+PHYS = dict(
+    gravity=0.6, max_fall=22.0, air_drag=0.995, ground_friction=0.86, restitution=0.22,
+    ang_drag_air=0.995, ang_drag_ground=0.8, upright_spring=0.045,
+    charge_max=36, jump_vx=(3.2, 7.2), jump_vy=(8.0, 14.5), jump_spin=(0.1, 0.24), jump_tilt=0.5,
+    coyote=5, jump_buffer=8, stun=26, respawn_ticks=50, respawn_invuln=70, max_speed=34.0,
+)
+
+# --------------------------------------------------------------------------- #
+# Waffen und Power-ups: ein Gegenstand pro Figur, Aktionstaste benutzt ihn
+#   shots: Schüsse/Ladungen   cd: Ticks zwischen Schüssen   speed: Projektiltempo
+#   knock: Rückstoß beim Treffer   recoil: Rückstoß für den Schützen   pellets/spread: Schrot
+# --------------------------------------------------------------------------- #
+ITEMS = {
+    "pistol": dict(name="Pistole", kind="gun", shots=6, cd=18, speed=24, knock=8.0, recoil=1.5, life=50),
+    "shotgun": dict(name="Schrotflinte", kind="gun", shots=3, cd=34, speed=22, knock=5.5, recoil=9.0, life=24,
+                    pellets=5, spread=16),
+    "sniper": dict(name="Scharfschützengewehr", kind="gun", shots=2, cd=40, speed=48, knock=17.0, recoil=4.0, life=40),
+    "rocket": dict(name="Raketenwerfer", kind="gun", shots=2, cd=40, speed=13, knock=0.0, recoil=6.0, life=120,
+                   boom=dict(r=120, knock=17.0)),
+    "minigun": dict(name="Minigun", kind="gun", shots=36, cd=4, speed=26, knock=3.2, recoil=1.4, life=30, spread=5),
+    "bomb": dict(name="Bombe", kind="throw", shots=1, cd=20, speed=13, fuse=95, boom=dict(r=135, knock=18.0)),
+    "shield": dict(name="Schutzschild", kind="power", duration=6 * TICK_RATE),
+    "boots": dict(name="Raketenstiefel", kind="power", duration=6 * TICK_RATE, jump_mult=1.45),
+}
+CRATE_ITEMS = ["pistol", "shotgun", "sniper", "rocket", "minigun", "bomb", "shield", "boots"]
+CRATE_RESPAWN = 8 * TICK_RATE
+
+# --------------------------------------------------------------------------- #
+# Charaktere: rein optisch + Start-Ausrüstung (wie im Original). Preis in Münzen.
+# --------------------------------------------------------------------------- #
+CHARACTERS = {
+    "gauner": dict(name="Gauner", color="#4b5563", accent="#f59e0b", hat="beanie", start="pistol", price=0),
+    "polizist": dict(name="Polizistin", color="#1d4ed8", accent="#facc15", hat="cap", start="shield", price=0),
+    "cowboy": dict(name="Cowboy", color="#92400e", accent="#fde68a", hat="cowboy", start="shotgun", price=300),
+    "astro": dict(name="Astronautin", color="#e5e7eb", accent="#38bdf8", hat="helmet", start="boots", price=500),
+    "oma": dict(name="Oma Erna", color="#be185d", accent="#f9a8d4", hat="bun", start="bomb", price=500),
+    "ninja": dict(name="Ninja", color="#111827", accent="#ef4444", hat="mask", start="sniper", price=800),
+    "koch": dict(name="Koch", color="#f8fafc", accent="#ef4444", hat="chef", start="pistol", price=800),
+    "robo": dict(name="Robo-7", color="#64748b", accent="#22d3ee", hat="antenna", start="minigun", price=1200),
+    "pirat": dict(name="Piratin", color="#7f1d1d", accent="#fbbf24", hat="pirate", start="rocket", price=1500),
+}
+START_CHARACTERS = ["gauner", "polizist"]
+
+COINS = dict(round_win=50, match_win=150, per_round=10, start=200)
+
+
+def R(x1, y1, x2, y2):
+    """Rechteck als Polygon."""
+    return [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
+
+
+# --------------------------------------------------------------------------- #
+# Maps
+# --------------------------------------------------------------------------- #
+MAPS = {
+    "daecher": dict(
+        name="Über den Dächern", theme="city", vehicle="heli",
+        solid=[
+            R(-200, 600, 700, 1500), R(840, 560, 1360, 1500), R(1500, 640, 1920, 1500),
+            R(2060, 520, 2520, 1500), R(2240, 470, 2290, 520),
+            [(2660, 600), (2900, 560), (3400, 560), (3400, 1500), (2660, 1500)],
+            R(1050, 500, 1110, 560),
+        ],
+        soft=[(1330, 1520, 600), (1880, 2090, 580), (2500, 2680, 560)],
+        movers=[],
+        start=[(80, 560), (150, 560), (220, 560), (290, 560), (360, 560), (430, 560)],
+        checkpoints=[(200, 560), (1000, 520), (1650, 600), (2150, 480), (2780, 540)],
+        crates=[(600, 560), (1200, 520), (1720, 600), (2400, 480), (2950, 520)],
+        goal=dict(x=3180, y=470, w=150, h=95),
+        death_y=1350, bounds=(-200, 3400),
+    ),
+    "canyon": dict(
+        name="Wüstencanyon", theme="desert", vehicle="car",
+        solid=[
+            [(-200, 700), (380, 700), (560, 640), (700, 650), (820, 720), (980, 720), (1100, 660),
+             (1260, 640), (1400, 700), (1500, 760), (1500, 1500), (-200, 1500)],
+            [(1720, 760), (1850, 700), (2000, 690), (2000, 1500), (1720, 1500)],
+            [(2380, 700), (2520, 660), (2700, 680), (2900, 620), (3100, 640), (3600, 640), (3600, 1500), (2380, 1500)],
+            R(2760, 560, 2830, 680),
+        ],
+        soft=[(1520, 1700, 740)],
+        movers=[dict(poly=R(2040, 700, 2200, 724), ax=110, ay=0, period=4 * TICK_RATE)],
+        start=[(60, 660), (130, 660), (200, 660), (270, 660), (340, 660), (20, 660)],
+        checkpoints=[(150, 660), (1000, 680), (1850, 660), (2550, 620), (3000, 590)],
+        crates=[(520, 600), (1180, 610), (1900, 650), (2620, 630), (3150, 600)],
+        goal=dict(x=3380, y=560, w=170, h=80),
+        death_y=1350, bounds=(-200, 3600),
+    ),
+    "baustelle": dict(
+        name="Baustelle", theme="construction", vehicle="heli",
+        solid=[
+            R(-200, 760, 900, 1500), R(900, 820, 1700, 1500),
+            R(1080, 700, 1240, 820), R(1380, 620, 1700, 820),
+            R(1700, 540, 2000, 1500), R(2160, 470, 2440, 1500),
+            R(2600, 400, 3000, 1500),
+        ],
+        soft=[(520, 760, 660), (760, 980, 560), (1240, 1380, 700), (2000, 2160, 520), (2440, 2600, 450)],
+        movers=[dict(poly=R(260, 600, 420, 622), ax=0, ay=110, period=5 * TICK_RATE)],
+        start=[(60, 720), (130, 720), (200, 720), (270, 720), (340, 720), (410, 720)],
+        checkpoints=[(150, 720), (1000, 780), (1500, 580), (2250, 430), (2700, 360)],
+        crates=[(640, 620), (1160, 660), (1820, 500), (2300, 430), (2760, 360)],
+        goal=dict(x=2820, y=300, w=150, h=100),
+        death_y=1350, bounds=(-200, 3000),
+    ),
+    "zug": dict(
+        name="Güterzug", theme="train", vehicle="loco",
+        solid=[
+            R(-200, 900, 3800, 1500),                                         # Gleisbett (kein Absturz, aber langsam)
+            R(0, 640, 520, 880), R(640, 600, 1180, 880), R(1300, 660, 1800, 880),
+            R(1920, 600, 2400, 880), R(2520, 640, 3000, 880), R(3120, 580, 3600, 880),
+            R(3380, 480, 3600, 580),
+            # Kisten auf dem Gleis als Stufen zurück auf die Waggons
+            R(545, 800, 615, 900), R(1205, 800, 1275, 900), R(1825, 800, 1895, 900),
+            R(2425, 800, 2495, 900), R(3025, 800, 3095, 900),
+        ],
+        soft=[(520, 640, 710), (1180, 1300, 710), (1800, 1920, 710), (2400, 2520, 710), (3000, 3120, 710)],
+        movers=[],
+        start=[(80, 600), (150, 600), (220, 600), (290, 600), (360, 600), (430, 600)],
+        checkpoints=[(200, 600), (900, 560), (1550, 620), (2150, 560), (2750, 600)],
+        crates=[(450, 600), (1100, 560), (1700, 620), (2300, 560), (2900, 600)],
+        goal=dict(x=3390, y=380, w=200, h=100),
+        death_y=1350, bounds=(-200, 3800),
+    ),
+}
+
+
+
+def _stretch(m, sx):
+    """Streckt eine Map in x-Richtung (Höhen bleiben) – so bleiben Lücken und Hügel proportional."""
+    X = lambda x: x * sx
+    m["solid"] = [[(X(x), y) for x, y in poly] for poly in m["solid"]]
+    m["soft"] = [(X(a), X(b), y) for a, b, y in m["soft"]]
+    m["movers"] = [dict(mv, poly=[(X(x), y) for x, y in mv["poly"]], ax=mv["ax"] * sx) for mv in m["movers"]]
+    m["start"] = [(x, y) for x, y in m["start"]]                    # Startaufstellung bleibt eng
+    m["checkpoints"] = [(X(x), y) for x, y in m["checkpoints"]]
+    m["crates"] = [(X(x), y) for x, y in m["crates"]]
+    g = m["goal"]
+    m["goal"] = dict(g, x=X(g["x"] + g["w"] / 2) - g["w"] / 2)
+    m["bounds"] = (X(m["bounds"][0]), X(m["bounds"][1]))
+
+
+MAP_STRETCH = 1.6
+for _m in MAPS.values():
+    _stretch(_m, MAP_STRETCH)
+
+BOT_NAMES = ["Flitzer", "Wackel-Willi", "Hüpf-Hanna", "Turbo-Toni", "Zappel-Zoe", "Kipp-Klaus"]
+DIFFICULTY = {
+    "easy": dict(think=22, aim=0.85, shoot=0.25, charge=(0.3, 0.75)),
+    "normal": dict(think=14, aim=0.92, shoot=0.5, charge=(0.4, 0.9)),
+    "hard": dict(think=8, aim=0.96, shoot=0.8, charge=(0.5, 1.0)),
+}
