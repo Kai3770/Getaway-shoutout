@@ -627,6 +627,7 @@
     train: { sky: ['#f59e6b', '#f6c48f', '#fbe7c6'], far: '#9b6b8e', near: '#6b4f6e', solid: ['#b45309', '#6b2f08'], top: '#fde68a', soft: '#57534e' },
     harbor: { sky: ['#2b6cb0', '#7fb3e0', '#f7d9a8'], far: '#5b7a99', near: '#3f5a75', solid: ['#78716c', '#44403c'], top: '#e7e5e4', soft: '#92400e' },
     snow: { sky: ['#9cc3ea', '#cfe3f5', '#f4f8fc'], far: '#b6c8dc', near: '#8ea7c2', solid: ['#f8fafc', '#94a3b8'], top: '#ffffff', soft: '#7c4a1a' },
+    bank: { sky: ['#1e1b2e', '#2e2a45', '#3b3555'], far: '#2a2540', near: '#211d33', solid: ['#d6d3d1', '#78716c'], top: '#fbbf24', soft: '#7c2d12' },
     mine: { sky: ['#0c0a09', '#1c1917', '#292524'], far: '#292524', near: '#3a2f28', solid: ['#57534e', '#292524'], top: '#a16207', soft: '#92400e' },
   };
   function buildBackground(mapId) {
@@ -689,6 +690,11 @@
       }
       g.fillStyle = '#1f3b2d';
       for (let i = 0; i < 30; i++) { const x = rnd() * 2400, y = 760 + rnd() * 100, h = 40 + rnd() * 40; g.beginPath(); g.moveTo(x, y - h); g.lineTo(x - h * 0.35, y); g.lineTo(x + h * 0.35, y); g.fill(); }
+    } else if (m.theme === 'bank') {
+      g.fillStyle = '#2a2540'; g.fillRect(0, 0, 2400, 900);
+      for (let x = 60; x < 2400; x += 220) { g.fillStyle = '#3b3555'; g.fillRect(x, 120, 60, 780); g.fillStyle = '#4c4470'; g.fillRect(x - 10, 110, 80, 18); }
+      g.fillStyle = 'rgba(251,191,36,0.14)'; for (let i = 0; i < 18; i++) { g.beginPath(); g.arc(150 + i * 130, 260 + (i % 3) * 30, 50, 0, Math.PI * 2); g.fill(); }
+      g.fillStyle = '#fbbf24'; g.font = 'bold 60px serif'; g.globalAlpha = 0.18; g.fillText('BANK', 900, 520); g.globalAlpha = 1;
     } else if (m.theme === 'mine') {
       g.fillStyle = '#1c1917';
       for (let x = 0; x < 2400; x += 60) { const h = 80 + rnd() * 140; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 30, h); g.lineTo(x + 60, 0); g.fill(); }
@@ -766,6 +772,10 @@
     } else if (theme === 'snow') {
       g.fillStyle = '#94a3b8'; g.fillRect(x1, y1 + 40, x2 - x1, 2000);
       g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect(x1, y1, x2 - x1, 46);
+    } else if (theme === 'bank') {
+      g.fillStyle = 'rgba(120,113,108,0.25)';
+      for (let xx = x1; xx < x2; xx += 80) g.fillRect(xx, y1, 2, y2 - y1);
+      g.fillStyle = 'rgba(251,191,36,0.35)'; g.fillRect(x1, y1 + 8, x2 - x1, 3);
     } else if (theme === 'mine') {
       g.fillStyle = 'rgba(0,0,0,0.25)';
       for (let i = 0; i < 40; i++) { const xx = x1 + ((i * 97) % Math.max(1, x2 - x1)), yy = y1 + 30 + ((i * 53) % 500); g.beginPath(); g.arc(xx, yy, 10 + (i % 4) * 6, 0, Math.PI * 2); g.fill(); }
@@ -807,11 +817,49 @@
     (m.movers || []).forEach((mv, i) => {
       const off = (snap.m && snap.m[i]) || [0, 0];
       const poly = moverPoly(mv, off);
-      g.fillStyle = '#facc15'; polyPath(g, poly); g.fill();
-      g.strokeStyle = '#1f2937'; g.lineWidth = 3; g.stroke();
-      g.fillStyle = '#1f2937';
-      const xs = poly.map((q) => q[0]);
-      for (let x = Math.min(...xs) + 6; x < Math.max(...xs) - 6; x += 22) g.fillRect(x, poly[0][1] + 4, 10, 8);
+      const xs = poly.map((q) => q[0]), ys = poly.map((q) => q[1]);
+      const x1 = Math.min(...xs), x2 = Math.max(...xs), y1 = Math.min(...ys), y2 = Math.max(...ys);
+      if (mv.look === 'bus') {
+        g.fillStyle = '#facc15'; rr(g, x1, y1, x2 - x1, y2 - y1, 12); g.fill();
+        g.fillStyle = '#1f2937'; g.fillRect(x1, y1 + (y2 - y1) * 0.62, x2 - x1, 5);
+        g.fillStyle = '#bfdbfe'; for (let x = x1 + 16; x < x2 - 40; x += 46) rr(g, x, y1 + 10, 34, 24, 4), g.fill();
+        g.fillStyle = '#ef4444'; g.fillRect(x2 - 12, y1 + 40, 8, 10);
+        g.fillStyle = '#111'; g.beginPath(); g.arc(x1 + 55, y2, 17, 0, Math.PI * 2); g.arc(x2 - 55, y2, 17, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#9ca3af'; g.beginPath(); g.arc(x1 + 55, y2, 7, 0, Math.PI * 2); g.arc(x2 - 55, y2, 7, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#1f2937'; g.font = 'bold 15px sans-serif'; g.textAlign = 'center'; g.fillText('LINIE 7', (x1 + x2) / 2, y1 + 70);
+      } else if (mv.look === 'lift') {
+        const top = mv.poly.reduce((a, q) => Math.min(a, q[1]), 1e9);       // Führungsschienen über den ganzen Weg
+        g.fillStyle = 'rgba(30,41,59,0.55)'; g.fillRect(x1 + 4, top - mv.ay, 5, mv.ay * 2 + 20); g.fillRect(x2 - 9, top - mv.ay, 5, mv.ay * 2 + 20);
+        g.strokeStyle = '#64748b'; g.lineWidth = 2; g.beginPath(); g.moveTo((x1 + x2) / 2, top - mv.ay - 40); g.lineTo((x1 + x2) / 2, y1); g.stroke();
+        g.fillStyle = '#94a3b8'; g.fillRect(x1, y1, x2 - x1, y2 - y1);
+        g.fillStyle = '#f59e0b'; for (let x = x1; x < x2; x += 16) g.fillRect(x, y1, 8, 4);
+        g.strokeStyle = '#334155'; g.lineWidth = 2; g.strokeRect(x1, y1, x2 - x1, y2 - y1);
+      } else if (mv.look === 'door') {
+        g.fillStyle = '#475569'; g.fillRect(x1, y1, x2 - x1, y2 - y1);
+        g.fillStyle = '#facc15'; for (let y = y1 + 8; y < y2; y += 22) g.fillRect(x1, y, x2 - x1, 8);
+        g.fillStyle = '#ef4444'; g.beginPath(); g.arc((x1 + x2) / 2, y1 - 14, 6 + Math.sin(now * 0.02) * 1.5, 0, Math.PI * 2); g.fill();
+      } else {
+        g.fillStyle = '#facc15'; polyPath(g, poly); g.fill();
+        g.strokeStyle = '#1f2937'; g.lineWidth = 3; g.stroke();
+        g.fillStyle = '#1f2937';
+        for (let x = x1 + 6; x < x2 - 6; x += 22) g.fillRect(x, poly[0][1] + 4, 10, 8);
+      }
+    });
+    // Abrissbirnen / Kronleuchter
+    (m.hazards || []).forEach((h, i) => {
+      const p = (snap.h && snap.h[i]) || [h.px, h.py + h.len];
+      g.strokeStyle = '#1f2937'; g.lineWidth = 4; g.setLineDash([8, 5]);
+      g.beginPath(); g.moveTo(h.px, h.py); g.lineTo(p[0], p[1]); g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#374151'; g.fillRect(h.px - 12, h.py - 6, 24, 10);
+      if (h.kind === 'lamp') {
+        g.fillStyle = '#fde68a'; g.beginPath(); g.arc(p[0], p[1], h.r * 1.6, 0, Math.PI * 2); g.globalAlpha = 0.18; g.fill(); g.globalAlpha = 1;
+        g.fillStyle = '#ca8a04'; g.beginPath(); g.moveTo(p[0] - h.r, p[1]); g.lineTo(p[0] + h.r, p[1]); g.lineTo(p[0], p[1] - h.r); g.closePath(); g.fill();
+        g.fillStyle = '#fef3c7'; for (let k = -2; k <= 2; k++) { g.beginPath(); g.arc(p[0] + k * h.r * 0.45, p[1] + 6, 6, 0, Math.PI * 2); g.fill(); }
+      } else {
+        const grd = g.createRadialGradient(p[0] - h.r * 0.35, p[1] - h.r * 0.35, 4, p[0], p[1], h.r);
+        grd.addColorStop(0, '#6b7280'); grd.addColorStop(1, '#111827');
+        g.fillStyle = grd; g.beginPath(); g.arc(p[0], p[1], h.r, 0, Math.PI * 2); g.fill();
+      }
     });
     // Checkpoints
     m.checkpoints.forEach(([x, y], i) => {
@@ -972,9 +1020,18 @@
     (mine.length ? mine : others).forEach(add);
     if (mine.length) others.slice().sort((p, q) => Math.abs(p[1] - cam.x) - Math.abs(q[1] - cam.x)).forEach((p) => { if (fits(p)) add(p); });
     if (x1 === Infinity) { const st = S.curMap.start[0]; x1 = st[0] - 300; x2 = st[0] + 300; y1 = st[1] - 200; y2 = st[1] + 100; }
-    const bw = x2 - x1 + 440, bh = y2 - y1 + 320;
-    let tz = clamp(Math.min(W / (bw * base), H / (bh * base)), 0.55, 1.0);
-    const tx = (x1 + x2) / 2 + 120, ty = (y1 + y2) / 2 - 30;      // etwas Blick nach vorn Richtung Ziel
+    // Blick nach vorn: dorthin, wohin die eigenen Figuren gerade springen/schauen – man soll sehen, wo man landet
+    let look = 0, lookY = 0;
+    const lk = mine.length ? mine : others;
+    if (lk.length) {
+      for (const p of lk) { look += p[4] * 260 + clamp(p[10] * 14, -200, 200); lookY += clamp(p[11] * 8, -120, 160); }
+      look /= lk.length; lookY /= lk.length;
+    }
+    cam.look = lerp(cam.look || 0, look, 1 - Math.exp(-dt * 1.5));
+    cam.lookY = lerp(cam.lookY || 0, lookY, 1 - Math.exp(-dt * 1.2));
+    const bw = x2 - x1 + 640 + Math.abs(cam.look), bh = y2 - y1 + 420;
+    let tz = clamp(Math.min(W / (bw * base), H / (bh * base)), 0.5, 0.9);
+    const tx = (x1 + x2) / 2 + cam.look * 0.6, ty = (y1 + y2) / 2 + 40 + cam.lookY;
     if (!cam.init) { cam.x = tx; cam.y = ty; cam.z = tz; cam.init = true; }
     if (Math.abs(tz - cam.z) < 0.06) tz = cam.z;                  // kleine Zoom-Wackler ignorieren
     cam.x = lerp(cam.x, tx, 1 - Math.exp(-dt * 3.0));

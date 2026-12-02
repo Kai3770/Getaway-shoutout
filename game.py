@@ -98,6 +98,7 @@ class Runner:
         self.antigrav = 0
         self.jetpack = 0
         self.dead = 0
+        self.hz_cd = 0
         self.ko = 0                         # erschossen: Ragdoll fliegt noch, dann Respawn
         self.invuln = 0
         self.checkpoint = 0
@@ -160,6 +161,8 @@ class Game:
         self.poly_segs(self.map["solid"], self.static_segs)
         self.movers = [dict(m, off=(0.0, 0.0), vel=(0.0, 0.0)) for m in self.map["movers"]]
         self.update_movers()
+        self.hazards = [dict(h, pos=(h["px"], h["py"] + h["len"]), vel=(0.0, 0.0)) for h in self.map.get("hazards", [])]
+        self.update_hazards()
         starts = list(self.map["start"])
         self.rng.shuffle(starts)
         for i, rid in enumerate(self.order):
@@ -180,12 +183,44 @@ class Game:
     def update_movers(self):
         self.mover_segs = []
         for i, m in enumerate(self.movers):
-            ph = 2 * math.pi * self.t / m["period"]
-            ox, oy = m["ax"] * math.sin(ph), m["ay"] * math.sin(ph)
+            sn = math.sin(2 * math.pi * self.t / m["period"] + m.get("phase", 0.0))
+            m["rawv"] = sn - m.get("raw", sn)
+            m["raw"] = sn
+            dw = m.get("dwell", 0.0)                        # >0: hält an beiden Enden kurz an (Bus, Fahrstuhl)
+            if dw:
+                sn = max(-1.0, min(1.0, sn * (1 + dw)))
+            m["s"] = sn
+            ox, oy = m["ax"] * sn, m["ay"] * sn
             m["vel"] = (ox - m["off"][0], oy - m["off"][1])
             m["off"] = (ox, oy)
             poly = [(x + ox, y + oy) for x, y in m["poly"]]
-            self.poly_segs([poly], self.mover_segs, i)
+            if m.get("oneway"):                             # Plattform (Bus, Fahrstuhl): nur von oben begehbar
+                xs = [p[0] for p in poly]
+                m["top"] = (min(xs), max(xs), min(p[1] for p in poly))
+            else:
+                self.poly_segs([poly], self.mover_segs, i)
+
+    def update_hazards(self):
+        """Abrissbirnen: Pendel, die Figuren wegschubsen (nicht tödlich)."""
+        for h in self.hazards:
+            th = h["amp"] * math.sin(2 * math.pi * self.t / h["period"] + h.get("phase", 0.0))
+            x, y = h["px"] + h["len"] * math.sin(th), h["py"] + h["len"] * math.cos(th)
+            h["vel"] = (x - h["pos"][0], y - h["pos"][1])
+            h["pos"] = (x, y)
+
+    def step_hazards(self):
+        for h in self.hazards:
+            hx, hy = h["pos"]
+            for r in self.runners.values():
+                if not r.alive or r.invuln or r.hz_cd:
+                    continue
+                dx, dy = r.x - hx, r.y - hy
+                d = math.hypot(dx, dy)
+                if d < h["r"] + BODY_R:
+                    nx, ny = (dx / d, dy / d) if d > 1e-6 else (0.0, -1.0)
+                    k = h["knock"]
+                    self.push(r, nx * k + h["vel"][0] * 0.8, ny * k - 4 + h["vel"][1] * 0.5, stun=30)
+                    r.hz_cd = 30
 
     def emit(self, _kind, **data):
         data["k"] = _kind
@@ -211,6 +246,7 @@ class Game:
             return
         self.t += 1
         self.update_movers()
+        self.update_hazards()
         if self.phase == "countdown":
             self.phase_t -= 1
             for r in self.runners.values():
@@ -244,6 +280,7 @@ class Game:
             self.step_runner(r)
         self.step_projectiles()
         self.step_crates()
+        self.step_hazards()
         if self.phase == "race":
             self.check_goal()
         if self.phase == "race" and self.phase_t <= 0:
@@ -264,6 +301,8 @@ class Game:
         held = r.held
         if r.stun:
             r.stun -= 1
+        if r.hz_cd:
+            r.hz_cd -= 1
         if r.invuln:
             r.invuln -= 1
         if r.cd:
@@ -355,8 +394,7 @@ class Game:
             r.vx, r.vy = r.vx / sp * PHYS["max_speed"], r.vy / sp * PHYS["max_speed"]
         if r.mover is not None and r.contact == 0:      # auf bewegter Plattform mitfahren
             mv = self.movers[r.mover]["vel"]
-            r.x += mv[0]
-            r.y += mv[1]
+            r.x += mv[0]                                # waagerecht mitnehmen; senkrecht über die Geschwindigkeit
         r.contact += 1
         r.mover = None
         steps = max(1, min(5, int(math.ceil(math.hypot(r.vx, r.vy) / (BODY_R * 0.5)))))
@@ -398,6 +436,13 @@ class Game:
         for x1, x2, y in self.map["soft"]:
             if x1 <= r.x <= x2 and r.vy >= 0 and prev_y + R <= y + 2 and r.y + R > y:
                 self.resolve(r, 0.0, -1.0, r.y + R - y, (0.0, 0.0), None)
+        for i, m in enumerate(self.movers):
+            if not m.get("oneway"):
+                continue
+            x1, x2, y = m["top"]
+            vx, vy = m["vel"]
+            if x1 <= r.x <= x2 and r.vy >= vy - 1.0 and prev_y + R <= y - vy + 3 and r.y + R > y:
+                self.resolve(r, 0.0, -1.0, r.y + R - y, (vx, vy), i)
 
     def resolve(self, r, nx, ny, pen, pvel, mover):
         r.x += nx * pen
@@ -418,9 +463,16 @@ class Game:
 
     def track_progress(self, r):
         cps = self.map["checkpoints"]
-        while r.checkpoint + 1 < len(cps) and r.x >= cps[r.checkpoint + 1][0] and r.contact == 0:
+        while (r.checkpoint + 1 < len(cps) and r.contact == 0 and self.cp_reached(r, cps[r.checkpoint + 1])):
             r.checkpoint += 1
             self.emit("checkpoint", id=r.id, n=r.checkpoint)
+
+    @staticmethod
+    def cp_reached(r, cp):
+        x, y = cp[0], cp[1]
+        if len(cp) > 2 and cp[2] < 0:                  # Checkpoint auf einem Weg nach links
+            return r.x <= x and r.y <= y + 200
+        return r.x >= x and r.y <= y + 200
 
     def goal_dist(self, r):
         g = self.map["goal"]
@@ -434,7 +486,7 @@ class Game:
         self.emit("fall", id=r.id, x=round(r.x), y=round(min(r.y, self.map["death_y"])))
 
     def respawn(self, r):
-        x, y = self.map["checkpoints"][r.checkpoint]
+        x, y = self.map["checkpoints"][r.checkpoint][:2]
         cp = r.checkpoint
         held = r.held
         wins = r.wins
@@ -444,6 +496,8 @@ class Game:
         r.held = held
         r.prev_held = held
         r.invuln = PHYS["respawn_invuln"]
+        if r.brain:
+            r.brain.wp, r.brain.best = 0, None
         self.emit("respawn", id=r.id)
 
     # -- Gegenstände --------------------------------------------------------------------
@@ -656,7 +710,8 @@ class Game:
         crates = [[c["item"] if not c["wait"] else ""] for c in self.crates]
         movers = [[round(m["off"][0], 1), round(m["off"][1], 1)] for m in self.movers]
         return dict(t=self.t, ph=self.phase, pt=max(0, self.phase_t), rd=self.round, map=self.map_id, p=ps, pr=prs,
-                    c=crates, m=movers, w=self.round_winner, e=self.events)
+                    c=crates, m=movers, h=[[round(h['pos'][0], 1), round(h['pos'][1], 1)] for h in self.hazards],
+                    w=self.round_winner, e=self.events)
 
     def roster(self):
         return [dict(id=r.id, name=r.name, char=r.char, bot=bool(r.bot)) for r in self.runners.values()]
@@ -677,6 +732,32 @@ class Brain:
         self.dir = 0
         self.best = None
         self.stuck = 0
+        self.wp = 0
+
+    def target(self, g, r):
+        """Nächster Wegpunkt der Map (für Strecken, die nach oben oder zurück führen), sonst das Ziel."""
+        route = g.map.get("route", [])
+        if self.wp == 0 and r.checkpoint and route:          # nach Respawn: passenden Wegpunkt wählen
+            self.wp = min(range(len(route)), key=lambda i: math.hypot(route[i]["x"] - r.x, route[i]["y"] - r.y))
+        if 0 < self.wp < len(route) and r.contact <= 1 and r.y > route[self.wp]["y"] + 220:
+            for j in range(self.wp - 1, -1, -1):              # runtergefallen: zurück zum passenden Wegpunkt
+                if abs(route[j]["y"] - r.y) < 120:
+                    self.wp, self.best = j, None
+                    break
+        while self.wp < len(route):
+            w = route[self.wp]
+            if "ride" in w:
+                return w["x"], w["y"], w
+            px = route[self.wp - 1]["x"] if self.wp else g.map["start"][0][0]
+            dirw = (1 if w["x"] > px else -1) if abs(w["x"] - px) > 60 else 0
+            passed = dirw and (r.x - w["x"]) * dirw > 0
+            if (abs(r.x - w["x"]) < 90 or passed) and r.y <= w["y"] + 60 and r.contact <= 1:
+                self.wp += 1
+                self.best = None
+                continue
+            return w["x"], w["y"], None
+        gl = g.map["goal"]
+        return gl["x"] + gl["w"] / 2, gl["y"] + gl["h"] / 2, None
 
     def update(self, g, r):
         # Schießen / Power-ups
@@ -711,18 +792,54 @@ class Brain:
             return
         if abs(r.ang) > 0.4 and self.rng.random() < 0.85:   # erst wieder aufrichten lassen
             return
-        d = g.goal_dist(r)
+        tx, ty, ride = self.target(g, r)
+        if ride is not None:                         # Bus/Fahrstuhl: einsteigen, mitfahren, aussteigen
+            m = g.movers[ride["ride"]]
+            pxs = [p[0] + m["off"][0] for p in m["poly"]]
+            ptop = min(p[1] for p in m["poly"]) + m["off"][1]
+            on = r.mover == ride["ride"] or (min(pxs) - 5 <= r.x <= max(pxs) + 5 and abs(r.y + BODY_R - ptop) < 30)
+            if ride.get("zone"):                         # Fahrstuhl: reinstellen und warten
+                on = min(pxs) + 8 <= r.x <= max(pxs) - 8 and (on or abs(r.y - ride["y"]) < 60)
+                if not on:
+                    tx, ty = (min(pxs) + max(pxs)) / 2, ride["y"]
+                    ride = dict(ride, x=tx)
+            if on:
+                if m["s"] * ride["exit"] < 0.98:
+                    self.wait = 4
+                    return
+                self.wp += 1
+                tx, ty, ride = self.target(g, r)
+            elif ride.get("zone"):
+                pass
+            elif abs(r.x - ride["x"]) < 60 and abs(r.y - ride["y"]) < 90:
+                if m["s"] * ride["board"] < 0.98 or m["rawv"] * ride["board"] < 0:   # nur am Anfang des Halts
+                    self.wait = 3
+                    return
+                xs = [p[0] + m["off"][0] for p in m["poly"]]
+                mcx = (min(xs) + max(xs)) / 2
+                self.dir = 1 if mcx > r.x else -1
+                dist = abs(mcx - r.x)                        # Sprungweite passend zur Mitte der Plattform
+                self.hold = 2 if dist < 110 else min(10, 2 + int((dist - 100) / 32))
+                self.best = None
+                return
+            else:
+                tx, ty = ride["x"], ride["y"]
+        if ride is not None and ride.get("zone") and abs(tx - r.x) < 450:
+            c0 = 0.0 if abs(tx - r.x) < 160 else 0.15     # zum Fahrstuhl: kleine Sprünge, nicht drüber hinaus
+        else:
+            c0 = None
+        d = math.hypot(tx - r.x, ty - r.y)
         if self.best is None or d < self.best - 30:
             self.best, self.stuck = d, 0
         else:
             self.stuck += 1
-        gl = g.map["goal"]
-        gx = gl["x"] + gl["w"] / 2
-        self.dir = 1 if gx > r.x else -1
+        self.dir = 1 if tx > r.x else -1
         lo, hi = self.cfg["charge"]
         c = self.rng.uniform(lo, hi)
-        if gl["y"] + gl["h"] < r.y - 120 and self.rng.random() < 0.5:
-            c = min(c, 0.5)                          # Ziel liegt höher: steiler springen
+        if ty < r.y - 90 and self.rng.random() < 0.6:
+            c = min(c, 0.35)                         # Ziel liegt höher: steiler springen
+        if ty < r.y - 90 and abs(tx - r.x) < 140:
+            c = min(c, 0.05)                         # direkt darüber: gerade hoch
         if self.stuck > 3:                            # festgefahren: meist mit voller Kraft, manchmal anders
             c = self.rng.uniform(0.85, 1.0) if self.rng.random() < 0.7 else self.rng.uniform(0.2, 0.8)
             if self.rng.random() < 0.3:
@@ -730,7 +847,11 @@ class Brain:
             if self.stuck > 8:
                 self.stuck = 0
                 self.best = None
-        if abs(gx - r.x) < 160:
-            c = min(c, 0.45)
+        if abs(tx - r.x) < 160:
+            c = min(c, 0.3)
+        if ride is not None:                          # zum Einstieg: nur kleine Hüpfer, nicht in die Lücke
+            c = min(c, 0.25 if abs(tx - r.x) > 200 else 0.0)
+        if c0 is not None:
+            c = c0
         # Halten dreht die Figur: kurz = steil nach oben, länger = flach und weit (über ~20 Ticks kippt sie zu sehr)
-        self.hold = max(1, int(1 + c * 17))
+        self.hold = max(2, int(2 + c * 17))

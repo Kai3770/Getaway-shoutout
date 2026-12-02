@@ -6,6 +6,8 @@ Maps bestehen aus festen Polygonen (solid), durchspringbaren Plattformen (soft: 
 bewegten Plattformen (movers), Startpunkten, Checkpoints, Item-Kisten und dem Fluchtfahrzeug (goal).
 """
 
+import math
+
 TICK_RATE = 60
 BODY_R = 22                    # Kollisionsradius einer Figur
 
@@ -123,6 +125,7 @@ MAPS = {
         ],
         soft=[(520, 760, 660), (760, 980, 560), (1240, 1380, 700), (2000, 2160, 520), (2440, 2600, 450)],
         movers=[dict(poly=R(260, 600, 420, 622), ax=0, ay=110, period=5 * TICK_RATE)],
+        hazards=[dict(kind="ball", px=1310, py=300, len=330, amp=0.7, period=int(3.5 * TICK_RATE), r=38, knock=13.0)],
         start=[(60, 720), (130, 720), (200, 720), (270, 720), (340, 720), (410, 720)],
         checkpoints=[(150, 720), (1000, 780), (1500, 580), (2250, 430), (2700, 360)],
         crates=[(640, 620), (1160, 660), (1820, 500), (2300, 430), (2760, 360)],
@@ -196,6 +199,62 @@ MAPS = {
         goal=dict(x=3200, y=530, w=180, h=90),
         death_y=1350, bounds=(-200, 3500),
     ),
+    # --- Strecken, die nach OBEN führen (nicht gestreckt, Koordinaten 1:1) -----------------------
+    "hochhaus": dict(
+        name="Wolkenkratzer", theme="city", vehicle="heli", stretch=1.0,
+        solid=[
+            R(-200, 900, 1500, 1500), R(700, 852, 860, 900),                     # Straße + parkendes Auto
+            R(2500, 900, 3200, 1500), R(2750, 840, 2810, 900),                   # Gehweg + Kisten
+            R(3200, 300, 3800, 1500),                                            # Hochhaus (Fahrstuhl links)
+            R(3950, 220, 4300, 1500),                                            # Nachbardach
+            R(4650, -40, 5400, 1500), R(4850, -95, 4920, -40),                   # Zieldach + Lüftung
+        ],
+        soft=[(4320, 4470, 140), (4480, 4640, 60), (4320, 4470, -20)],          # Baugerüst nach oben
+        movers=[
+            dict(poly=R(1850, 820, 2150, 900), ax=350, ay=0, period=8 * TICK_RATE, dwell=0.7,
+                 phase=-math.pi / 2, look="bus"),                                # Bus über die Baugrube
+            dict(poly=R(3090, 600, 3180, 618), ax=0, ay=300, period=8 * TICK_RATE, dwell=0.7,
+                 phase=math.pi / 2, look="lift", oneway=True),                                # Außenfahrstuhl
+        ],
+        hazards=[dict(kind="ball", px=3875, py=-150, len=330, amp=0.6, period=4 * TICK_RATE, r=38, knock=13.0)],
+        start=[(80, 860), (150, 860), (220, 860), (290, 860), (360, 860), (430, 860)],
+        checkpoints=[(200, 860), (1300, 860), (2600, 860), (3400, 260), (4050, 180), (4750, -80)],
+        crates=[(600, 800), (1250, 860), (2950, 860), (3650, 260), (4560, 20), (5000, -150)],
+        goal=dict(x=5150, y=-140, w=180, h=100),
+        route=[dict(x=1400, y=860, ride=0, board=-1, exit=1), dict(x=2700, y=860),
+               dict(x=3135, y=860, ride=1, board=1, exit=-1, zone=True), dict(x=3300, y=260), dict(x=4100, y=180),
+               dict(x=4395, y=100), dict(x=4560, y=20), dict(x=4395, y=-60), dict(x=4750, y=-80)],
+        death_y=1350, bounds=(-200, 5400),
+    ),
+    "bank": dict(
+        name="Bankraub", theme="bank", vehicle="heli", stretch=1.0,
+        solid=[
+            R(-200, 900, 2900, 1500), R(600, 820, 650, 900),                     # Erdgeschoss + Tresortür
+            R(1500, 500, 2800, 560), R(1850, 450, 1950, 500),                    # 1. Stock + Schreibtisch
+            R(700, 100, 2700, 160), R(1600, 50, 1700, 100),                      # 2. Stock (nach links!)
+            R(1000, -250, 2900, -190), R(1800, -300, 1860, -250),                # Dach + Lüftung
+            R(2800, -190, 2860, 560),                                            # Außenwand rechts
+            R(640, -400, 700, 160),                                              # Wand am Treppenhaus
+        ],
+        soft=[(850, 1000, 10), (720, 870, -90), (850, 1000, -190)],              # Treppenhaus aufs Dach
+        movers=[
+            dict(poly=R(1400, 700, 1500, 718), ax=0, ay=200, period=7 * TICK_RATE, dwell=0.7,
+                 phase=math.pi / 2, look="lift", oneway=True),                                # Fahrstuhl Tresor -> 1. Stock
+            dict(poly=R(2250, 320, 2290, 440), ax=0, ay=60, period=4 * TICK_RATE, dwell=0.6,
+                 look="door"),                                                   # Sicherheitstür (auf/zu)
+            dict(poly=R(2700, 300, 2800, 318), ax=0, ay=200, period=7 * TICK_RATE, dwell=0.7,
+                 phase=math.pi / 2, look="lift", oneway=True),                                # Fahrstuhl 1. -> 2. Stock
+        ],
+        hazards=[dict(kind="lamp", px=1300, py=-190, len=225, amp=0.9, period=3 * TICK_RATE, r=34, knock=12.0)],
+        start=[(80, 860), (150, 860), (220, 860), (290, 860), (360, 860), (430, 860)],
+        checkpoints=[(200, 860), (1600, 460), (2450, 460), (2300, 60, -1), (1200, 60, -1), (1300, -290)],
+        crates=[(350, 860), (2050, 460), (2550, 460), (1450, 60), (2300, -290)],
+        goal=dict(x=2550, y=-350, w=180, h=100),
+        route=[dict(x=1450, y=860, ride=0, board=1, exit=-1, zone=True), dict(x=1650, y=460), dict(x=2450, y=460),
+               dict(x=2750, y=460, ride=2, board=1, exit=-1, zone=True), dict(x=2300, y=60), dict(x=1300, y=60),
+               dict(x=925, y=-30), dict(x=795, y=-130), dict(x=925, y=-230), dict(x=1200, y=-290)],
+        death_y=1350, bounds=(-200, 3000),
+    ),
 }
 
 
@@ -215,8 +274,10 @@ def _stretch(m, sx):
     m["soft"] = [(X(a), X(b), y) for a, b, y in m["soft"]]
     m["movers"] = [dict(mv, poly=[(X(x), y) for x, y in mv["poly"]], ax=mv["ax"] * sx) for mv in m["movers"]]
     m["start"] = [(x, y) for x, y in m["start"]]                    # Startaufstellung bleibt eng
-    m["checkpoints"] = [(X(x), y) for x, y in m["checkpoints"]]
+    m["checkpoints"] = [(X(cp[0]),) + tuple(cp[1:]) for cp in m["checkpoints"]]
     m["crates"] = [(X(x), y) for x, y in m["crates"]]
+    m["hazards"] = [dict(h, px=X(h["px"])) for h in m.get("hazards", [])]
+    m["route"] = [dict(w, x=X(w["x"])) for w in m.get("route", [])]
     g = m["goal"]
     m["goal"] = dict(g, x=X(g["x"] + g["w"] / 2) - g["w"] / 2)
     m["bounds"] = (X(m["bounds"][0]), X(m["bounds"][1]))
@@ -225,7 +286,9 @@ def _stretch(m, sx):
 MAP_STRETCH = 1.6
 for _m in MAPS.values():
     _fill_starts(_m)
-    _stretch(_m, MAP_STRETCH)
+    _m.setdefault("hazards", [])
+    _m.setdefault("route", [])
+    _stretch(_m, _m.pop("stretch", MAP_STRETCH))
     # Wand am Startende (wie im Original): rückwärts kann man nicht aus der Map fallen
     _b0 = _m["bounds"][0]
     _m["solid"].append(R(_b0 - 120, -1500, _b0, 1500))

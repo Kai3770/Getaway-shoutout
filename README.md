@@ -28,8 +28,10 @@ Bis zu 3 Spieler an einer Tastatur (beim Beitreten auswählen):
 Controller: LB/LT links, RB/RT rechts, A Waffe. Geschossen wird dorthin, wohin die Figur gerade kippt.
 
 ## Inhalt
-- 7 Strecken: Über den Dächern (Hubschrauber), Wüstencanyon (Fluchtauto), Baustelle (Hubschrauber),
-  Güterzug (Lok), Hafen (Boot), Gipfelsturm (Flugzeug), Bergwerk (Lore)
+- 9 Strecken: Über den Dächern (Hubschrauber), Wüstencanyon (Fluchtauto), Baustelle (Hubschrauber, Abrissbirne),
+  Güterzug (Lok), Hafen (Boot), Gipfelsturm (Flugzeug), Bergwerk (Lore),
+  **Wolkenkratzer** (mit dem Bus über die Baugrube, Außenfahrstuhl nach oben, Abrissbirne, Gerüst aufs Dach) und
+  **Bankraub** (aus dem Tresor per Fahrstuhl nach oben, Sicherheitstür, Kronleuchter, Treppenhaus aufs Dach)
 - 10 Waffen: Pistole, Revolver, Maschinenpistole, Minigun, Schrotflinte, Scharfschützengewehr,
   Laserkanone (schießt durch mehrere Gegner), Raketenwerfer, Granatwerfer, Bombe
 - 4 Power-ups: Schild, Raketenstiefel, Jetpack, Schwerelos
