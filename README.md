@@ -12,10 +12,9 @@ Windows: einfach `start.bat` doppelklicken. Dann im Browser `http://localhost:50
 die anderen im gleichen WLAN nehmen die angezeigte LAN-Adresse.
 
 ## Steuerung
-Du kannst nicht laufen, nur **hüpfen** – wie im Original: Sprungtaste **drücken** = die Figur springt sofort von
-den Füßen weg, also dorthin, wohin ihr Körper gerade zeigt. Taste **halten** = sie dreht sich in diese Richtung (am Boden
-und in der Luft). Wer schräg landet, springt beim nächsten Mal flach und weit; schnelles Drücken baut Tempo auf,
-zu viel Drehen lässt dich überschlagen. Waffen sind **tödlich**: Wer getroffen wird, fliegt als Ragdoll weg und startet am letzten
+Du kannst nicht laufen, nur **hüpfen** – wie im Original: Sprungtaste **halten** = die Figur kippt in diese
+Richtung, **loslassen** = sie springt dorthin, wohin ihr Körper zeigt. Kurz tippen = hoch, länger halten = flach und weit,
+zu lange = sie kippt um. Waffen sind **tödlich**: Wer getroffen wird, fliegt als Ragdoll weg und startet am letzten
 Checkpoint neu (der Schild schützt). Jeder Abschuss bringt Münzen.
 
 Bis zu 3 Spieler an einer Tastatur (beim Beitreten auswählen):

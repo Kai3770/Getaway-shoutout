@@ -276,19 +276,27 @@ class Game:
             r.antigrav -= 1
         if r.jetpack:
             r.jetpack -= 1
-        # Wie im Original: DRÜCKEN = sofort springen (entlang der Körperachse),
-        # HALTEN = Figur dreht sich in diese Richtung – am Boden wie in der Luft.
-        edge = pressed | (held & ~r.prev_held)
-        r.charge_dir = 0
-        for bit, d in ((LEFT, -1), (RIGHT, 1)):
-            if edge & bit:
-                r.facing = d
-                self.try_jump(r, d, 0)
+        # Wie im Original: Taste halten = Figur dreht sich in diese Richtung, loslassen = Sprung
+        dirs = {LEFT: -1, RIGHT: 1}
+        if r.charge_dir:
+            bit = LEFT if r.charge_dir < 0 else RIGHT
             if held & bit:
-                r.charge_dir = d
+                r.charge = min(PHYS["charge_max"], r.charge + 1)
                 if not r.stun:
-                    r.av = clamp(r.av + d * PHYS["rot_acc"], -PHYS["rot_max"], PHYS["rot_max"])
-        r.charge = min(PHYS["charge_max"], r.charge + 1) if r.charge_dir else 0
+                    r.av = clamp(r.av + r.charge_dir * PHYS["rot_acc"], -PHYS["rot_max"], PHYS["rot_max"])
+            else:
+                self.try_jump(r, r.charge_dir, r.charge)
+                r.charge_dir, r.charge = 0, 0
+        else:
+            for bit, d in dirs.items():
+                if held & bit:
+                    r.charge_dir, r.charge = d, 1
+                    r.facing = d
+                    break
+                if pressed & bit:                        # sehr kurz getippt
+                    r.facing = d
+                    self.try_jump(r, d, 0)
+                    break
         if r.buffer:
             d, c, n = r.buffer
             if self.can_jump(r):
@@ -314,20 +322,20 @@ class Game:
             r.buffer = (d, charge, PHYS["jump_buffer"])
 
     def jump(self, r, d, charge):
-        """Absprung von den Füßen weg: aufrecht = hoch, schräg = weit, fast waagerecht = flacher Schub
-        (mehrmals schnell drücken baut so Tempo auf). Zeigt der Körper nach unten, gibt es keinen Halt."""
+        """Sprung entlang der Körperachse: aufrecht = hoch, schräg = weit, fast liegend = flach und schnell."""
         mult = ITEMS["boots"]["jump_mult"] if r.boots else 1.0
         up_x, up_y = math.sin(r.ang), -math.cos(r.ang)
-        if up_y > 0.35:                                  # Kopf nach unten: nur ein Zappeln
-            up_x, up_y, mult = up_x * 0.3, -0.35, mult * 0.5
+        if up_y > -0.15:                                 # liegt auf der Seite/Kopf: nur ein kleiner Schubs
+            up_x, up_y = up_x * 0.6, -0.5
         p = PHYS["jump_power"] * mult
-        r.vx = r.vx * PHYS["jump_keep"] + up_x * p + d * PHYS["jump_side"]
+        r.vx = r.vx * 0.35 + up_x * p + d * PHYS["jump_side"]
         r.vy = min(r.vy, 0) * 0.3 + up_y * p
-        r.av = r.av * 0.5 + d * PHYS["jump_spin"] * (0.6 + 0.8 * self.rng.random())
+        r.av = r.av * 0.12 + d * PHYS["jump_spin"] * (0.6 + 0.8 * self.rng.random())
         r.facing = d
         r.contact = 99
         r.mover = None
-        self.emit("jump", id=r.id, c=round(clamp(-up_y, 0, 1), 2))
+        c = clamp(charge / PHYS["charge_max"], 0.0, 1.0)
+        self.emit("jump", id=r.id, c=round(c, 2))
 
     def physics(self, r):
         g = PHYS["gravity"] * (ITEMS["antigrav"]["gravity_mult"] if r.antigrav else 1.0)
@@ -663,8 +671,6 @@ class Brain:
         self.dir = 0
         self.best = None
         self.stuck = 0
-        self.air = 0
-        self.target = 0.3
 
     def update(self, g, r):
         # Schießen / Power-ups
@@ -683,30 +689,21 @@ class Brain:
                         if self.rng.random() < self.cfg["shoot"]:
                             r.pending |= ACTION
                         break
-        # Wie ein Mensch im Original: drücken = Absprung, in der Luft halten/gegensteuern,
-        # damit die Figur mit der gewünschten Neigung landet (Neigung = Richtung des nächsten Sprungs).
-        bit = LEFT if self.dir < 0 else RIGHT
-        other = RIGHT if self.dir < 0 else LEFT
-        if r.contact > 1:                                # in der Luft
-            self.air += 1
-            a = r.ang * self.dir
-            if a < self.target - 0.08:
-                r.held = bit
-            elif a > self.target + 0.3 and r.contact > PHYS["coyote"] + 1:
-                r.held = other
-            else:
+        # Sprung laden und loslassen
+        if self.hold > 0:
+            self.hold -= 1
+            r.held = LEFT if self.dir < 0 else RIGHT
+            if self.hold == 0:
                 r.held = 0
-            return
-        if self.air:                                     # gerade gelandet
-            self.air = 0
-            r.held = 0
-            self.wait = self.cfg["think"] // 2 + self.rng.randint(0, 6)
+                self.wait = self.cfg["think"] + self.rng.randint(0, 10)
             return
         r.held = 0
         if self.wait > 0:
             self.wait -= 1
             return
-        if r.stun or r.prev_held:
+        if r.contact > PHYS["coyote"] or r.stun:
+            return
+        if abs(r.ang) > 0.4 and self.rng.random() < 0.85:   # erst wieder aufrichten lassen
             return
         d = g.goal_dist(r)
         if self.best is None or d < self.best - 30:
@@ -719,16 +716,15 @@ class Brain:
         lo, hi = self.cfg["charge"]
         c = self.rng.uniform(lo, hi)
         if gl["y"] + gl["h"] < r.y - 120 and self.rng.random() < 0.5:
-            c = min(c, 0.3)                          # Ziel liegt höher: steiler springen
-        if self.stuck > 3:                            # festgefahren: mal ganz anders probieren
-            c = self.rng.uniform(0.0, 1.0)
+            c = min(c, 0.5)                          # Ziel liegt höher: steiler springen
+        if self.stuck > 3:                            # festgefahren: meist mit voller Kraft, manchmal anders
+            c = self.rng.uniform(0.85, 1.0) if self.rng.random() < 0.7 else self.rng.uniform(0.2, 0.8)
             if self.rng.random() < 0.3:
                 self.dir = -self.dir
             if self.stuck > 8:
                 self.stuck = 0
                 self.best = None
         if abs(gx - r.x) < 160:
-            c = min(c, 0.3)
-        self.target = 0.08 + c * 0.55
-        r.held = LEFT if self.dir < 0 else RIGHT      # Absprung
-        self.air = 1
+            c = min(c, 0.45)
+        # Halten dreht die Figur: kurz = steil nach oben, länger = flach und weit (über ~20 Ticks kippt sie zu sehr)
+        self.hold = max(1, int(2 + c * 16 - r.ang * self.dir * 12))
